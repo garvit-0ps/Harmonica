@@ -1,0 +1,20 @@
+name: harmonia
+description: Dark desktop player for openly licensed Internet Archive audio.
+publish_to: none
+version: 0.1.0
+environment:
+  sdk: ^3.5.0
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.6.1
+  dio: ^5.7.0
+  just_audio: ^0.9.40
+  just_audio_media_kit: ^2.0.5
+  media_kit_libs_windows_audio: ^1.0.9
+  url_launcher: ^6.3.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
