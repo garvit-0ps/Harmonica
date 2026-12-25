@@ -1,0 +1,47 @@
+name: Build Harmonia Alpha for Windows
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Create Windows project files
+        run: flutter create --platforms=windows --project-name harmonia .
+      - name: Remove template files that do not belong to Harmonia
+        run: Remove-Item test/widget_test.dart, analysis_options.yaml -ErrorAction SilentlyContinue
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos lib test
+      - run: flutter test
+      - run: flutter build windows --release
+      - name: Collect the app and its runtime files
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = 'dist/Harmonia'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item build/windows/x64/runner/Release/* $out -Recurse
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          if (-not $crt) { throw 'Visual C++ runtime files not found' }
+          Copy-Item "$($crt.FullName)\*.dll" $out -Force
+          Copy-Item README.md, LICENSE, THIRD_PARTY_LICENSES.md, ALPHA_NOTES.txt $out
+          foreach ($f in 'harmonia.exe', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'libmpv*.dll') {
+            if (-not (Test-Path "$out/$f")) { throw "Missing from package: $f" }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Harmonia-Alpha-windows-x64
+          path: dist/Harmonia
+          if-no-files-found: error
