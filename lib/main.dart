@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'services/play_queue.dart';
 import 'services/youtube_service.dart';
+import 'startup.dart';
 
 final youtubeProvider = Provider((ref) {
   final service = YoutubeService();
@@ -18,19 +19,21 @@ final playerProvider = Provider((ref) {
   return player;
 });
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   JustAudioMediaKit.ensureInitialized();
+  final logo = await loadLogo();
   runApp(ProviderScope(
+      overrides: [logoProvider.overrideWith((ref) => logo)],
       child: MaterialApp(
-    title: 'Harmonia',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-        brightness: Brightness.dark,
-        colorSchemeSeed: const Color(0xFF7C9CF5),
-        scaffoldBackgroundColor: const Color(0xFF0E0F13)),
-    home: const Home(),
-  )));
+        title: 'Harmonia',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
+            brightness: Brightness.dark,
+            colorSchemeSeed: const Color(0xFF7C9CF5),
+            scaffoldBackgroundColor: const Color(0xFF0E0F13)),
+        home: const Startup(child: Home()),
+      )));
 }
 
 class Home extends ConsumerStatefulWidget {
@@ -163,12 +166,17 @@ class _HomeState extends ConsumerState<Home> {
         body: Column(children: [
           Padding(
             padding: const EdgeInsets.all(16),
-            child: TextField(
-                onSubmitted: search,
-                decoration: const InputDecoration(
-                    hintText: 'Search YouTube, then press Enter',
-                    prefixIcon: Icon(Icons.search),
-                    border: OutlineInputBorder())),
+            child: Row(children: [
+              Expanded(
+                  child: TextField(
+                      onSubmitted: search,
+                      decoration: const InputDecoration(
+                          hintText: 'Search YouTube, then press Enter',
+                          prefixIcon: Icon(Icons.search),
+                          border: OutlineInputBorder()))),
+              const SizedBox(width: 8),
+              const LogoSelector(),
+            ]),
           ),
           if (searching) const LinearProgressIndicator(),
           Expanded(
