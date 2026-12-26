@@ -3,13 +3,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'services/internet_archive.dart';
 
-final archiveProvider = Provider((_) => InternetArchive());
+import 'services/play_queue.dart';
+import 'services/youtube_service.dart';
+
+final youtubeProvider = Provider((ref) {
+  final service = YoutubeService();
+  ref.onDispose(service.close);
+  return service;
+});
 final playerProvider = Provider((ref) {
-  final p = AudioPlayer();
-  ref.onDispose(p.dispose);
-  return p;
+  final player = AudioPlayer();
+  ref.onDispose(player.dispose);
+  return player;
 });
 
 void main() {
@@ -34,18 +40,23 @@ class Home extends ConsumerStatefulWidget {
 }
 
 class _HomeState extends ConsumerState<Home> {
-  List<Item> results = [];
-  List<Track> queue = [];
-  bool loading = false;
-  String message = 'Search for openly licensed music to begin.';
-  int request = 0;
+  final queue = PlayQueue();
+  List<Track> results = [];
+  List<Track> tracks = [];
+  String message = 'Search YouTube to begin.';
+  bool searching = false, resolving = false, ready = false, retried = false;
+  int searchRequest = 0, playRequest = 0;
   AudioPlayer get player => ref.read(playerProvider);
 
   @override
   void initState() {
     super.initState();
     player.playbackEventStream.listen((_) {}, onError: (Object e, StackTrace s) {
-      say('This track could not be played. Check your connection or try another.');
+      debugPrint('$e');
+      if (ready) recover(e);
+    });
+    player.processingStateStream.distinct().listen((state) {
+      if (state == ProcessingState.completed) finished();
     });
   }
 
@@ -54,35 +65,87 @@ class _HomeState extends ConsumerState<Home> {
   }
 
   Future<void> search(String words) async {
-    final mine = ++request;
-    setState(() { loading = true; message = ''; results = []; });
+    final mine = ++searchRequest;
+    setState(() {
+      searching = true;
+      message = '';
+      results = [];
+    });
     try {
-      final found = await ref.read(archiveProvider).search(words);
-      if (!mounted || mine != request) return;
+      final found = await ref.read(youtubeProvider).search(words);
+      if (!mounted || mine != searchRequest) return;
       setState(() {
         results = found;
-        message = found.isEmpty ? 'No licensed results. Try different words.' : '';
+        message = found.isEmpty ? 'No results. Try different words.' : '';
       });
     } catch (e) {
       debugPrint('$e');
-      if (mounted && mine == request) setState(() => message = 'Search failed. Check your internet and press Enter to retry.');
+      if (mounted && mine == searchRequest) {
+        setState(() => message = '${describeError(e)}\nPress Enter to retry.');
+      }
     } finally {
-      if (mounted && mine == request) setState(() => loading = false);
+      if (mounted && mine == searchRequest) setState(() => searching = false);
     }
   }
 
-  Future<void> open(Item item) async {
+  Future<void> load(int? i, {Duration at = Duration.zero, bool retry = false}) async {
+    if (i == null || !mounted) return;
+    final mine = ++playRequest;
+    bool stale() => !mounted || mine != playRequest;
+    setState(() {
+      queue.index = i;
+      ready = false;
+      resolving = true;
+      retried = retry;
+    });
     try {
-      final tracks = await ref.read(archiveProvider).tracks(item.id);
-      if (tracks.isEmpty) return say('No playable, licensed audio in this item.');
-      if (!mounted) return;
-      setState(() => queue = tracks);
-      await player.setAudioSource(ConcatenatingAudioSource(
-          children: [for (final t in tracks) AudioSource.uri(t.url)]));
+      await player.stop();
+      if (stale()) return;
+      final url = await ref.read(youtubeProvider).audioUrl(tracks[i].videoId);
+      if (stale()) return;
+      await player
+          .setAudioSource(AudioSource.uri(url), initialPosition: at)
+          .timeout(const Duration(seconds: 30));
+      if (stale()) return;
+      setState(() {
+        ready = true;
+        resolving = false;
+      });
       player.play();
     } catch (e) {
       debugPrint('$e');
-      say('Could not load this item. Click it to retry.');
+      if (stale()) return;
+      setState(() => resolving = false);
+      say(describeError(e));
+    }
+  }
+
+  /// Gets a fresh URL once, in case the old one expired.
+  void recover(Object e) {
+    if (!retried) {
+      load(queue.index, at: player.position, retry: true);
+    } else {
+      setState(() => ready = false);
+      say(describeError(e));
+    }
+  }
+
+  void finished() {
+    if (!ready) return;
+    final length = tracks[queue.index].duration;
+    final endedEarly = length != null && length - player.position > const Duration(seconds: 15);
+    if (endedEarly && !retried) {
+      load(queue.index, at: player.position, retry: true);
+    } else {
+      load(queue.afterEnd);
+    }
+  }
+
+  void togglePlay() {
+    if (!ready || player.processingState == ProcessingState.completed) {
+      load(queue.index);
+    } else {
+      player.playing ? player.pause() : player.play();
     }
   }
 
@@ -94,122 +157,116 @@ class _HomeState extends ConsumerState<Home> {
             child: TextField(
                 onSubmitted: search,
                 decoration: const InputDecoration(
-                    hintText: 'Search Harmonia, then press Enter',
+                    hintText: 'Search YouTube, then press Enter',
                     prefixIcon: Icon(Icons.search),
                     border: OutlineInputBorder())),
           ),
-          if (loading) const LinearProgressIndicator(),
+          if (searching) const LinearProgressIndicator(),
           Expanded(
               child: Row(children: [
             Expanded(
                 flex: 3,
                 child: message.isNotEmpty
-                    ? Center(child: Text(message))
-                    : ListView(children: [
-                        for (final i in results)
-                          ListTile(
-                              leading: Image.network(i.artwork, width: 48, errorBuilder: (_, __, ___) => const Icon(Icons.album)),
-                              title: Text(i.title),
-                              subtitle: Text('${i.artist}\n${i.license}'),
-                              isThreeLine: true,
-                              onTap: () => open(i),
+                    ? Center(child: Text(message, textAlign: TextAlign.center))
+                    : ListView.builder(
+                        itemCount: results.length,
+                        itemBuilder: (_, i) {
+                          final t = results[i];
+                          final length = t.duration == null ? '' : ' • ${formatTime(t.duration!)}';
+                          return ListTile(
+                              leading: Image.network(t.thumbnail,
+                                  width: 80,
+                                  errorBuilder: (_, __, ___) => const Icon(Icons.music_video)),
+                              title: Text(t.title),
+                              subtitle: Text('Channel: ${t.channel}$length'),
+                              onTap: () {
+                                tracks = List.of(results);
+                                queue.start(tracks.length, i);
+                                load(i);
+                              },
                               trailing: IconButton(
-                                  tooltip: 'Open source page',
+                                  tooltip: 'Open on YouTube',
                                   icon: const Icon(Icons.open_in_new),
                                   onPressed: () async {
-                                    if (!await launchUrl(Uri.parse(i.page))) say('Could not open ${i.page}');
-                                  }))
-                      ])),
-            if (queue.isNotEmpty)
+                                    if (!await launchUrl(Uri.parse(t.page))) {
+                                      say('Could not open ${t.page}');
+                                    }
+                                  }));
+                        })),
+            if (tracks.isNotEmpty)
               Expanded(
                   flex: 2,
-                  child: StreamBuilder<int?>(
-                      stream: player.currentIndexStream,
-                      builder: (_, s) => ListView(children: [
-                            for (var n = 0; n < queue.length; n++)
-                              ListTile(
-                                  selected: n == s.data,
-                                  title: Text(queue[n].title),
-                                  subtitle: Text(queue[n].item.artist),
-                                  onTap: () {
-                                    player.seek(Duration.zero, index: n);
-                                    player.play();
-                                  })
-                          ]))),
+                  child: ListView.builder(
+                      itemCount: tracks.length,
+                      itemBuilder: (_, i) => ListTile(
+                          selected: i == queue.index,
+                          title: Text(tracks[i].title),
+                          subtitle: Text('Channel: ${tracks[i].channel}'),
+                          onTap: () => load(i)))),
           ])),
-          PlayerBar(player),
+          playerBar(),
         ]),
       );
-}
 
-class PlayerBar extends StatelessWidget {
-  const PlayerBar(this.player, {super.key});
-  final AudioPlayer player;
-  String time(Duration d) => '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
-
-  @override
-  Widget build(BuildContext context) => Material(
+  Widget playerBar() => Material(
         color: const Color(0xFF181A21),
-        // The position stream redraws the bar as the song moves.
         child: StreamBuilder<Duration>(
             stream: player.positionStream,
             builder: (_, __) => StreamBuilder<PlayerState>(
                 stream: player.playerStateStream,
                 builder: (_, ___) {
-                  final total = player.duration ?? Duration.zero;
-                  final pos = player.position > total ? total : player.position;
+                  final total = ready
+                      ? player.duration ?? tracks[queue.index].duration ?? Duration.zero
+                      : Duration.zero;
+                  final position = player.position > total ? total : player.position;
                   final state = player.processingState;
-                  final busy = state == ProcessingState.loading || state == ProcessingState.buffering;
-                  final ready = player.audioSource != null;
-                  final done = state == ProcessingState.completed;
+                  final busy = resolving || (ready && state == ProcessingState.buffering);
+                  final playing = ready && player.playing && state != ProcessingState.completed;
+                  final has = tracks.isNotEmpty;
                   return Padding(
                     padding: const EdgeInsets.all(8),
                     child: Row(children: [
                       IconButton(
                           tooltip: 'Shuffle',
-                          isSelected: player.shuffleModeEnabled,
+                          isSelected: queue.shuffle,
                           icon: const Icon(Icons.shuffle),
-                          onPressed: () async {
-                            final on = !player.shuffleModeEnabled;
-                            if (on && ready) await player.shuffle();
-                            await player.setShuffleModeEnabled(on);
-                          }),
-                      IconButton(tooltip: 'Previous', icon: const Icon(Icons.skip_previous), onPressed: player.hasPrevious ? player.seekToPrevious : null),
+                          onPressed: () => setState(queue.toggleShuffle)),
+                      IconButton(
+                          tooltip: 'Previous',
+                          icon: const Icon(Icons.skip_previous),
+                          onPressed: queue.previous == null ? null : () => load(queue.previous)),
                       busy
                           ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator())
                           : IconButton(
                               tooltip: 'Play or pause',
-                              icon: Icon(player.playing && !done ? Icons.pause : Icons.play_arrow),
-                              onPressed: !ready
-                                  ? null
-                                  : () async {
-                                      if (done) {
-                                        await player.seek(Duration.zero);
-                                        player.play();
-                                      } else {
-                                        player.playing ? player.pause() : player.play();
-                                      }
-                                    }),
-                      IconButton(tooltip: 'Next', icon: const Icon(Icons.skip_next), onPressed: player.hasNext ? player.seekToNext : null),
+                              icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+                              onPressed: has ? togglePlay : null),
                       IconButton(
-                          tooltip: 'Repeat: ${player.loopMode.name}',
-                          isSelected: player.loopMode != LoopMode.off,
-                          icon: Icon(player.loopMode == LoopMode.one ? Icons.repeat_one : Icons.repeat),
-                          onPressed: () => player.setLoopMode(LoopMode.values[(player.loopMode.index + 1) % 3])),
-                      Text(time(pos)),
+                          tooltip: 'Next',
+                          icon: const Icon(Icons.skip_next),
+                          onPressed: queue.next == null ? null : () => load(queue.next)),
+                      IconButton(
+                          tooltip: 'Repeat: ${queue.repeat.name}',
+                          isSelected: queue.repeat != Repeat.off,
+                          icon: Icon(queue.repeat == Repeat.one ? Icons.repeat_one : Icons.repeat),
+                          onPressed: () => setState(queue.cycleRepeat)),
+                      Text(formatTime(position)),
                       Expanded(
                           child: Slider(
                               max: total.inMilliseconds.toDouble(),
-                              value: pos.inMilliseconds.toDouble(),
-                              onChanged: total == Duration.zero ? null : (v) => player.seek(Duration(milliseconds: v.round())))),
-                      Text(time(total)),
+                              value: position.inMilliseconds.toDouble(),
+                              onChanged: total == Duration.zero
+                                  ? null
+                                  : (v) => player.seek(Duration(milliseconds: v.round())))),
+                      Text(formatTime(total)),
                       const SizedBox(width: 12),
                       const Icon(Icons.volume_up),
                       SizedBox(
                           width: 120,
                           child: StreamBuilder<double>(
                               stream: player.volumeStream,
-                              builder: (_, v) => Slider(value: v.data ?? 1, onChanged: player.setVolume))),
+                              builder: (_, v) =>
+                                  Slider(value: v.data ?? 1, onChanged: player.setVolume))),
                     ]),
                   );
                 })),
