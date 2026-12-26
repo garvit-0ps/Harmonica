@@ -1,10 +1,8 @@
 Harmonia Alpha: an incomplete prototype for Windows 10/11 (64-bit).
 
-Included (not yet verified by hand): search of openly licensed Internet Archive audio,
-play/pause, seek, volume, next/previous, shuffle, repeat.
+Intended features (check them yourself): YouTube search, audio-only streaming,
+play/pause, seek, volume, next/previous, queue, shuffle, repeat.
 
-Not built yet: playlists, saved library, favorites, history, M3U/PLS import,
-queue editing, sidebar and settings.
+Not built: playlists, library, favorites, history, M3U/PLS import, settings.
 
-Extract the whole ZIP, then run harmonia.exe. Keep all files together.
-Playback needs an internet connection.
+Extract the whole ZIP, then run harmonia.exe. Internet is required.
