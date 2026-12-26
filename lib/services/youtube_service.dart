@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
@@ -11,22 +12,23 @@ class Track {
   String get page => 'https://www.youtube.com/watch?v=$videoId';
 }
 
-class NoCompatibleStream implements Exception {
-  @override
-  String toString() => 'Manifest had no MP4 or WebM audio-only stream';
+/// A short-lived stream URL and the headers needed to open it.
+class AudioStream {
+  const AudioStream(this.url, this.headers);
+  final Uri url;
+  final Map<String, String> headers;
 }
 
-/// Every client failed. Keeps each underlying exception.
-class StreamResolutionFailed implements Exception {
-  StreamResolutionFailed(this.failures);
-  final List<(String, Object)> failures;
+class ExtractionException implements Exception {
+  ExtractionException(this.message);
+  final String message;
   @override
-  String toString() => failures.map((f) => '${f.$1}: ${_summary(f.$2)}').join('\n');
+  String toString() => message;
 }
 
-/// Exception type and message, without URLs or secrets.
-String _summary(Object e) {
-  var text = '$e'
+/// Removes URLs and secrets, and shortens the text.
+String _clean(String text) {
+  var out = text
       .replaceAll(RegExp(r'https?://[^\s,)\]]+'), '<url>')
       .replaceAllMapped(
           RegExp(r'\b(key|sig|lsig|signature|token|pot|cookie|authorization)\s*[=:]\s*[^\s&,;]+',
@@ -34,11 +36,11 @@ String _summary(Object e) {
           (m) => '${m[1]}=<hidden>')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
-  if (text.length > 180) text = '${text.substring(0, 180)}...';
-  return '${e.runtimeType}: $text';
+  if (out.length > 300) out = '${out.substring(0, 300)}...';
+  return out;
 }
 
-/// Highest bitrate among the containers the Windows backend is expected to play.
+/// Highest bitrate among MP4 and WebM streams.
 T? pickBest<T>(Iterable<T> streams, String Function(T) container, int Function(T) bitrate) {
   T? best;
   for (final s in streams) {
@@ -56,7 +58,7 @@ String formatTime(Duration d) {
 }
 
 String describeError(Object e) {
-  if (e is StreamResolutionFailed) return 'Stream extraction failed.\n$e';
+  if (e is ExtractionException) return 'Stream extraction failed.\n${e.message}';
   final String stage;
   if (e is RequestLimitExceededException) {
     stage = 'YouTube is limiting requests. Wait, then retry.';
@@ -65,23 +67,19 @@ String describeError(Object e) {
   } else if (e is SocketException || '$e'.contains('ClientException')) {
     stage = 'Network problem.';
   } else if (e is YoutubeExplodeException) {
-    stage = 'YouTube request failed.';
+    stage = 'YouTube search failed.';
   } else if ('${e.runtimeType}'.startsWith('Player')) {
     stage = 'The player could not open the stream.';
   } else {
     stage = 'Playback failed.';
   }
-  return '$stage\n${_summary(e)}';
+  return '$stage\n${e.runtimeType}: ${_clean('$e')}';
 }
 
 class YoutubeService {
   final YoutubeExplode _yt = YoutubeExplode();
-
-  static final _clients = [YoutubeApiClient.androidVr, YoutubeApiClient.ios];
-  static const _names = ['androidVr', 'ios'];
-
-  /// The client that last supplied a URL for each video.
-  final Map<String, int> _lastClient = {};
+  Process? _running;
+  int _request = 0;
 
   Future<List<Track>> search(String words) async {
     if (words.trim().isEmpty) return [];
@@ -93,33 +91,122 @@ class YoutubeService {
     ];
   }
 
-  /// Tries each client once. Asking again for the same video starts with the
-  /// other client, in case the previous URL would not play.
-  Future<Uri> audioUrl(String videoId) async {
-    final last = _lastClient[videoId];
-    final first = last == null ? 0 : (last + 1) % _clients.length;
-    final failures = <(String, Object)>[];
-    for (var n = 0; n < _clients.length; n++) {
-      final i = (first + n) % _clients.length;
-      try {
-        final manifest = await _yt.videos.streams
-            .getManifest(videoId, ytClients: [_clients[i]]).timeout(const Duration(seconds: 20));
-        final audio = manifest.audioOnly.toList();
-        // MP4 first for reliability, then WebM.
-        final best = pickBest(audio.where((s) => s.container.name == 'mp4'),
-                (s) => s.container.name, (s) => s.bitrate.bitsPerSecond) ??
-            pickBest(audio, (s) => s.container.name, (s) => s.bitrate.bitsPerSecond);
-        if (best == null) throw NoCompatibleStream();
-        _lastClient[videoId] = i;
-        return best.url;
-      } on RequestLimitExceededException {
-        rethrow;
-      } catch (e) {
-        failures.add((_names[i], e));
+  /// Runs the bundled yt-dlp. A newer request stops the older one.
+  Future<AudioStream> audioUrl(String videoId) async {
+    if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(videoId)) {
+      throw ExtractionException('Invalid video ID.');
+    }
+    final mine = ++_request;
+    await _stop();
+
+    final sep = Platform.pathSeparator;
+    final bin = '${File(Platform.resolvedExecutable).parent.path}${sep}bin';
+    final ytDlp = '$bin${sep}yt-dlp.exe';
+    final deno = '$bin${sep}deno.exe';
+    for (final path in [ytDlp, deno]) {
+      if (!await File(path).exists()) {
+        throw ExtractionException('Missing bin$sep${path.split(sep).last}. Extract the whole ZIP.');
       }
     }
-    throw StreamResolutionFailed(failures);
+
+    final Process process;
+    try {
+      process = await Process.start(
+          ytDlp,
+          [
+            '--ignore-config',
+            '--no-playlist',
+            '--no-progress',
+            '--encoding', 'utf-8',
+            '--socket-timeout', '15',
+            '--no-js-runtimes',
+            '--js-runtimes', 'deno:$deno',
+            '--format', 'bestaudio',
+            '--dump-single-json',
+            '--',
+            'https://www.youtube.com/watch?v=$videoId',
+          ],
+          runInShell: false);
+    } on ProcessException catch (e) {
+      throw ExtractionException('Could not start yt-dlp: ${_clean(e.message)}');
+    }
+    const decoder = Utf8Decoder(allowMalformed: true);
+    final out = process.stdout.transform(decoder).join();
+    final err = process.stderr.transform(decoder).join();
+    if (mine != _request) {
+      out.ignore();
+      err.ignore();
+      await _kill(process);
+      throw ExtractionException('Replaced by a newer request.');
+    }
+    _running = process;
+
+    try {
+      final code = await process.exitCode.timeout(const Duration(seconds: 30));
+      final output = await out.timeout(const Duration(seconds: 5));
+      final errors = await err.timeout(const Duration(seconds: 5));
+      if (mine != _request) throw ExtractionException('Replaced by a newer request.');
+      if (code != 0) {
+        final lines = errors.split('\n').where((l) => l.startsWith('ERROR:')).join(' ');
+        throw ExtractionException(
+            'yt-dlp exit code $code. ${_clean(lines.isEmpty ? errors : lines)}');
+      }
+      return _parse(output);
+    } on TimeoutException {
+      out.ignore();
+      err.ignore();
+      await _kill(process);
+      throw ExtractionException('yt-dlp did not finish within 30 seconds.');
+    } finally {
+      if (identical(_running, process)) _running = null;
+    }
   }
 
-  void close() => _yt.close();
+  AudioStream _parse(String output) {
+    Object? data;
+    try {
+      data = jsonDecode(output);
+    } on FormatException {
+      throw ExtractionException('yt-dlp returned invalid JSON.');
+    }
+    if (data is! Map) throw ExtractionException('yt-dlp returned unexpected data.');
+    var format = data;
+    final downloads = data['requested_downloads'];
+    if (format['url'] is! String && downloads is List && downloads.isNotEmpty) {
+      if (downloads.first is Map) format = downloads.first as Map;
+    }
+    final raw = format['url'];
+    final url = raw is String ? Uri.tryParse(raw) : null;
+    if (url == null || !(url.isScheme('https') || url.isScheme('http'))) {
+      throw ExtractionException('yt-dlp returned no playable audio URL.');
+    }
+    final headers = format['http_headers'] ?? data['http_headers'];
+    return AudioStream(url, {
+      if (headers is Map)
+        for (final h in headers.entries) '${h.key}': '${h.value}',
+    });
+  }
+
+  Future<void> _stop() async {
+    final process = _running;
+    _running = null;
+    if (process != null) await _kill(process);
+  }
+
+  /// Ends yt-dlp together with any Deno child process.
+  Future<void> _kill(Process process) async {
+    try {
+      final root = Platform.environment['SystemRoot'] ?? r'C:\Windows';
+      await Process.run('$root\\System32\\taskkill.exe', ['/PID', '${process.pid}', '/T', '/F']);
+    } on ProcessException {
+      // Fall through to the direct kill below.
+    }
+    process.kill();
+  }
+
+  void close() {
+    _request++;
+    _stop();
+    _yt.close();
+  }
 }
