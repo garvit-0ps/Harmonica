@@ -40,6 +40,64 @@ jobs:
           foreach ($f in 'harmonia.exe', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'libmpv*.dll') {
             if (-not (Test-Path "$out/$f")) { throw "Missing from package: $f" }
           }
+      - name: Add yt-dlp, Deno and their licences
+        env:
+          YTDLP: '2026.12.12'
+          YTDLP_COMMIT: 86991dfea6bcfd83eb25c29579026f60460aed13
+          DENO: v2.9.10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $tmp = "$env:RUNNER_TEMP\tools"
+          $bin = 'dist/Harmonia/bin'
+          $lic = 'dist/Harmonia/licenses'
+          New-Item -ItemType Directory -Force $tmp, $bin, $lic | Out-Null
+
+          function Get-File($url, $path) { Invoke-WebRequest -Uri $url -OutFile $path }
+          function Assert-Hash($path, $expected) {
+            if (-not $expected) { throw "No official checksum for $path" }
+            if ((Get-FileHash $path -Algorithm SHA256).Hash -ne $expected) { throw "Checksum mismatch: $path" }
+          }
+
+          $yt = "https://github.com/yt-dlp/yt-dlp/releases/download/$env:YTDLP"
+          Get-File "$yt/SHA2-256SUMS" "$tmp\SUMS"
+          $sums = Get-Content "$tmp\SUMS"
+          foreach ($name in 'yt-dlp_win.zip', 'yt-dlp.tar.gz') {
+            Get-File "$yt/$name" "$tmp\$name"
+            $line = $sums | Where-Object { ($_ -split '\s+')[1] -eq $name }
+            Assert-Hash "$tmp\$name" (($line -split '\s+')[0])
+          }
+
+          $zip = 'deno-x86_64-pc-windows-msvc.zip'
+          $dn = "https://github.com/denoland/deno/releases/download/$env:DENO"
+          Get-File "$dn/$zip" "$tmp\$zip"
+          Get-File "$dn/$zip.sha256sum" "$tmp\deno.sha256sum"
+          $hash = [regex]::Match((Get-Content "$tmp\deno.sha256sum" -Raw), '\b[0-9a-fA-F]{64}\b').Value
+          Assert-Hash "$tmp\$zip" $hash
+
+          Expand-Archive "$tmp\yt-dlp_win.zip" "$tmp\yt"
+          $exe = Get-ChildItem "$tmp\yt" -Recurse -Filter yt-dlp.exe | Select-Object -First 1
+          if (-not $exe) { throw 'yt-dlp.exe not found in the archive' }
+          Copy-Item "$($exe.DirectoryName)\*" $bin -Recurse
+          Expand-Archive "$tmp\$zip" "$tmp\deno"
+          Copy-Item "$tmp\deno\deno.exe" $bin
+
+          $raw = "https://raw.githubusercontent.com/yt-dlp/yt-dlp/$env:YTDLP_COMMIT"
+          Get-File "$raw/LICENSE" "$lic/yt-dlp-LICENSE.txt"
+          Get-File "$raw/THIRD_PARTY_LICENSES.txt" "$lic/yt-dlp-THIRD_PARTY_LICENSES.txt"
+          Get-File 'https://www.gnu.org/licenses/gpl-3.0.txt' "$lic/GPL-3.0.txt"
+          Get-File "https://raw.githubusercontent.com/denoland/deno/$env:DENO/LICENSE.md" "$lic/deno-LICENSE.md"
+          Copy-Item "$tmp\yt-dlp.tar.gz" $lic
+
+          foreach ($f in 'yt-dlp.exe', 'deno.exe', '_internal') {
+            if (-not (Test-Path "$bin/$f")) { throw "Missing from package: bin/$f" }
+          }
+          $denoPath = (Resolve-Path "$bin/deno.exe").Path
+          $log = (& "$bin/yt-dlp.exe" -v --ignore-config --no-js-runtimes --js-runtimes "deno:$denoPath" 2>&1) -join "`n"
+          Write-Host $log
+          if ($log -notmatch 'yt_dlp_ejs') { throw 'EJS scripts not detected' }
+          if ($log -notmatch 'JS runtimes: deno') { throw 'Deno not detected' }
+          $global:LASTEXITCODE = 0
       - uses: actions/upload-artifact@v7
         with:
           name: Harmonia-Alpha-windows-x64
