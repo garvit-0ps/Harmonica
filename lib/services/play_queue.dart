@@ -1,0 +1,45 @@
+import 'dart:math';
+
+enum Repeat { off, all, one }
+
+/// Tracks playing order. Holds positions only, so it is easy to test.
+class PlayQueue {
+  int index = -1;
+  bool shuffle = false;
+  Repeat repeat = Repeat.off;
+  int _length = 0;
+  List<int> _order = [];
+
+  void start(int length, int first) {
+    _length = length;
+    index = first;
+    _reorder();
+  }
+
+  void toggleShuffle() {
+    shuffle = !shuffle;
+    _reorder();
+  }
+
+  void cycleRepeat() => repeat = Repeat.values[(repeat.index + 1) % 3];
+
+  void _reorder() {
+    _order = List.generate(_length, (i) => i);
+    if (shuffle && _length > 0) {
+      _order.shuffle(Random());
+      _order.remove(index);
+      _order.insert(0, index);
+    }
+  }
+
+  int? _step(int by) {
+    if (_length == 0) return null;
+    final at = _order.indexOf(index) + by;
+    if (at >= 0 && at < _length) return _order[at];
+    return repeat == Repeat.all ? _order[at % _length] : null;
+  }
+
+  int? get next => _step(1);
+  int? get previous => _step(-1);
+  int? get afterEnd => repeat == Repeat.one ? index : next;
+}
