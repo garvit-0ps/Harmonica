@@ -77,7 +77,7 @@ String describeError(Object e) {
 class YoutubeService {
   final YoutubeExplode _yt = YoutubeExplode();
 
-  static const _clients = [YoutubeApiClient.androidVr, YoutubeApiClient.ios];
+  static final _clients = [YoutubeApiClient.androidVr, YoutubeApiClient.ios];
   static const _names = ['androidVr', 'ios'];
 
   /// The client that last supplied a URL for each video.
