@@ -142,7 +142,7 @@ class YoutubeService {
     _running = process;
 
     try {
-      final code = await process.exitCode.timeout(const Duration(seconds: 30));
+      final code = await process.exitCode.timeout(const Duration(seconds: 60));
       final output = await out.timeout(const Duration(seconds: 5));
       final errors = await err.timeout(const Duration(seconds: 5));
       if (mine != _request) throw ExtractionException('Replaced by a newer request.');
