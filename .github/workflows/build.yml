@@ -22,14 +22,23 @@ jobs:
         run: flutter create --platforms=windows --project-name harmonia .
       - name: Remove template files that do not belong to Harmonia
         run: Remove-Item test/widget_test.dart, analysis_options.yaml -ErrorAction SilentlyContinue
+      - name: Set custom Harmonia app icon
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $png = [System.Drawing.Image]::FromFile((Resolve-Path 'assets/logo_dark.png').Path)$bmp = New-Object System.Drawing.Bitmap($png, 256, 256)$ms = New-Object System.IO.MemoryStream
+          $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+          $bytes =$ms.ToArray()
+          $out = [System.IO.File]::Create((Resolve-Path 'windows/runner/resources/app_icon.ico').Path)$bw = New-Object System.IO.BinaryWriter($out)$bw.Write([uint16]0); $bw.Write([uint16]1);$bw.Write([uint16]1)
+          $bw.Write([byte]0);$bw.Write([byte]0); $bw.Write([byte]0);$bw.Write([byte]0)
+          $bw.Write([uint16]1);$bw.Write([uint16]32)
+          $bw.Write([uint32]$bytes.Length); $bw.Write([uint32]22)$bw.Write($bytes)$bw.Close(); $out.Close();$ms.Dispose(); $bmp.Dispose();$png.Dispose()
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos lib test
       - run: flutter test
       - run: flutter build windows --release
       - name: Collect the app and its runtime files
         run: |
-          $ErrorActionPreference = 'Stop'
-          $out = 'dist/Harmonia'
+          $ErrorActionPreference = 'Stop'$out = 'dist/Harmonia'
           New-Item -ItemType Directory -Force $out | Out-Null
           Copy-Item build/windows/x64/runner/Release/* $out -Recurse
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
@@ -46,17 +55,25 @@ jobs:
           YTDLP_COMMIT: 86991dfea6bcfd83eb25c29579026f60460aed13
           DENO: v2.9.10
         run: |
-          $ErrorActionPreference = 'Stop'
-          $ProgressPreference = 'SilentlyContinue'
+          $ErrorActionPreference = 'Stop'$ProgressPreference = 'SilentlyContinue'
           $tmp = "$env:RUNNER_TEMP\tools"
-          $bin = 'dist/Harmonia/bin'
-          $lic = 'dist/Harmonia/licenses'
-          New-Item -ItemType Directory -Force $tmp, $bin, $lic | Out-Null
+          $bin = 'dist/Harmonia/bin'$lic = 'dist/Harmonia/licenses'
+          New-Item -ItemType Directory -Force $tmp, $bin,$lic | Out-Null
 
-          function Get-File($url, $path) { Invoke-WebRequest -Uri $url -OutFile $path }
-          function Assert-Hash($path, $expected) {
+          function Get-File($url,$path) {
+            for ($i = 1; $i -le 3; $i++) {
+              try {
+                Invoke-WebRequest -Uri $url -OutFile$path -TimeoutSec 60
+                return
+              } catch {
+                if ($i -eq 3) { throw }
+                Start-Sleep -Seconds 5
+              }
+            }
+          }
+          function Assert-Hash($path,$expected) {
             if (-not $expected) { throw "No official checksum for $path" }
-            if ((Get-FileHash $path -Algorithm SHA256).Hash -ne $expected) { throw "Checksum mismatch: $path" }
+            if ((Get-FileHash $path -Algorithm SHA256).Hash -ne$expected) { throw "Checksum mismatch: $path" }
           }
 
           $yt = "https://github.com/yt-dlp/yt-dlp/releases/download/$env:YTDLP"
@@ -64,7 +81,7 @@ jobs:
           $sums = Get-Content "$tmp\SUMS"
           foreach ($name in 'yt-dlp_win.zip', 'yt-dlp.tar.gz') {
             Get-File "$yt/$name" "$tmp\$name"
-            $line = $sums | Where-Object { ($_ -split '\s+')[1] -eq $name }
+            $line =$sums | Where-Object { ($_ -split '\s+')[1] -eq$name }
             Assert-Hash "$tmp\$name" (($line -split '\s+')[0])
           }
 
@@ -82,24 +99,4 @@ jobs:
           Expand-Archive "$tmp\$zip" "$tmp\deno"
           Copy-Item "$tmp\deno\deno.exe" $bin
 
-          $raw = "https://raw.githubusercontent.com/yt-dlp/yt-dlp/$env:YTDLP_COMMIT"
-          Get-File "$raw/LICENSE" "$lic/yt-dlp-LICENSE.txt"
-          Get-File "$raw/THIRD_PARTY_LICENSES.txt" "$lic/yt-dlp-THIRD_PARTY_LICENSES.txt"
-          Get-File 'https://www.gnu.org/licenses/gpl-3.0.txt' "$lic/GPL-3.0.txt"
-          Get-File "https://raw.githubusercontent.com/denoland/deno/$env:DENO/LICENSE.md" "$lic/deno-LICENSE.md"
-          Copy-Item "$tmp\yt-dlp.tar.gz" $lic
-
-          foreach ($f in 'yt-dlp.exe', 'deno.exe', '_internal') {
-            if (-not (Test-Path "$bin/$f")) { throw "Missing from package: bin/$f" }
-          }
-          $denoPath = (Resolve-Path "$bin/deno.exe").Path
-          $log = (& "$bin/yt-dlp.exe" -v --ignore-config --no-js-runtimes --js-runtimes "deno:$denoPath" 2>&1) -join "`n"
-          Write-Host $log
-          if ($log -notmatch 'yt_dlp_ejs') { throw 'EJS scripts not detected' }
-          if ($log -notmatch 'JS runtimes: deno') { throw 'Deno not detected' }
-          $global:LASTEXITCODE = 0
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Harmonia-Alpha-windows-x64
-          path: dist/Harmonia
-          if-no-files-found: error
+          $raw = "
