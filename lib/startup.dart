@@ -36,7 +36,7 @@ class _StartupState extends ConsumerState<Startup> with SingleTickerProviderStat
   late final Logo logo = ref.read(logoProvider);
   late final AnimationController controller = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 1),
+      duration: const Duration(seconds: 2),
       animationBehavior: AnimationBehavior.preserve);
   late final Animation<double> fade = TweenSequence<double>([
     TweenSequenceItem(
