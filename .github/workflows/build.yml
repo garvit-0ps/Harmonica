@@ -76,27 +76,4 @@ jobs:
             if ((Get-FileHash $path -Algorithm SHA256).Hash -ne$expected) { throw "Checksum mismatch: $path" }
           }
 
-          $yt = "https://github.com/yt-dlp/yt-dlp/releases/download/$env:YTDLP"
-          Get-File "$yt/SHA2-256SUMS" "$tmp\SUMS"
-          $sums = Get-Content "$tmp\SUMS"
-          foreach ($name in 'yt-dlp_win.zip', 'yt-dlp.tar.gz') {
-            Get-File "$yt/$name" "$tmp\$name"
-            $line =$sums | Where-Object { ($_ -split '\s+')[1] -eq$name }
-            Assert-Hash "$tmp\$name" (($line -split '\s+')[0])
-          }
-
-          $zip = 'deno-x86_64-pc-windows-msvc.zip'
-          $dn = "https://github.com/denoland/deno/releases/download/$env:DENO"
-          Get-File "$dn/$zip" "$tmp\$zip"
-          Get-File "$dn/$zip.sha256sum" "$tmp\deno.sha256sum"
-          $hash = [regex]::Match((Get-Content "$tmp\deno.sha256sum" -Raw), '\b[0-9a-fA-F]{64}\b').Value
-          Assert-Hash "$tmp\$zip" $hash
-
-          Expand-Archive "$tmp\yt-dlp_win.zip" "$tmp\yt"
-          $exe = Get-ChildItem "$tmp\yt" -Recurse -Filter yt-dlp.exe | Select-Object -First 1
-          if (-not $exe) { throw 'yt-dlp.exe not found in the archive' }
-          Copy-Item "$($exe.DirectoryName)\*" $bin -Recurse
-          Expand-Archive "$tmp\$zip" "$tmp\deno"
-          Copy-Item "$tmp\deno\deno.exe" $bin
-
-          $raw = "
+          $yt
