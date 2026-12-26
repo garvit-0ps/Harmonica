@@ -52,7 +52,7 @@ class _HomeState extends ConsumerState<Home> {
   void initState() {
     super.initState();
     player.playbackEventStream.listen((_) {}, onError: (Object e, StackTrace s) {
-      debugPrint('$e');
+      debugPrint(describeError(e));
       if (ready) recover(e);
     });
     player.processingStateStream.distinct().listen((state) {
@@ -61,7 +61,11 @@ class _HomeState extends ConsumerState<Home> {
   }
 
   void say(String text) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+          content: Text(text), duration: const Duration(seconds: 20), showCloseIcon: true));
   }
 
   Future<void> search(String words) async {
@@ -79,7 +83,7 @@ class _HomeState extends ConsumerState<Home> {
         message = found.isEmpty ? 'No results. Try different words.' : '';
       });
     } catch (e) {
-      debugPrint('$e');
+      debugPrint(describeError(e));
       if (mounted && mine == searchRequest) {
         setState(() => message = '${describeError(e)}\nPress Enter to retry.');
       }
@@ -113,8 +117,13 @@ class _HomeState extends ConsumerState<Home> {
       });
       player.play();
     } catch (e) {
-      debugPrint('$e');
+      debugPrint(describeError(e));
       if (stale()) return;
+      // The URL resolved but would not open: try once with the other client.
+      if (!retry && e is! StreamResolutionFailed) {
+        await load(i, at: at, retry: true);
+        return;
+      }
       setState(() => resolving = false);
       say(describeError(e));
     }
