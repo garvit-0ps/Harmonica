@@ -108,10 +108,11 @@ class _HomeState extends ConsumerState<Home> {
     try {
       await player.stop();
       if (stale()) return;
-      final url = await ref.read(youtubeProvider).audioUrl(tracks[i].videoId);
+      final stream = await ref.read(youtubeProvider).audioUrl(tracks[i].videoId);
       if (stale()) return;
       await player
-          .setAudioSource(AudioSource.uri(url), initialPosition: at)
+          .setAudioSource(AudioSource.uri(stream.url, headers: stream.headers),
+              initialPosition: at)
           .timeout(const Duration(seconds: 30));
       if (stale()) return;
       setState(() {
@@ -122,8 +123,8 @@ class _HomeState extends ConsumerState<Home> {
     } catch (e) {
       debugPrint(describeError(e));
       if (stale()) return;
-      // The URL resolved but would not open: try once with the other client.
-      if (!retry && e is! StreamResolutionFailed) {
+      // The URL resolved but would not open: extract a fresh one once.
+      if (!retry && e is! ExtractionException) {
         await load(i, at: at, retry: true);
         return;
       }
