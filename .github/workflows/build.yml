@@ -92,15 +92,19 @@ jobs:
           $lic = 'dist/Harmonia/licenses'
           New-Item -ItemType Directory -Force $tmp, $bin, $lic | Out-Null
 
-          function Get-File($url, $path) {
-            for ($try = 1; $try -le 4; $try++) {
+          function Get-File {
+            param(
+              [Parameter(Mandatory)][string]$Url,
+              [Parameter(Mandatory)][string]$OutFile
+            )
+            for ($attempt = 1; $attempt -le 4; $attempt++) {
               try {
-                Invoke-WebRequest -Uri $url -OutFile $path
+                Invoke-WebRequest -Uri $Url -OutFile $OutFile
                 return
               } catch {
-                if ($try -eq 4) { throw }
-                Write-Host "Download failed (attempt $try), retrying: $url"
-                Start-Sleep -Seconds (5 * $try)
+                if ($attempt -eq 4) { throw }
+                Write-Host "Download failed (attempt $attempt), retrying: $Url"
+                Start-Sleep -Seconds (5 * $attempt)
               }
             }
           }
@@ -110,18 +114,18 @@ jobs:
           }
 
           $yt = "https://github.com/yt-dlp/yt-dlp/releases/download/$env:YTDLP"
-          Get-File "$yt/SHA2-256SUMS" "$tmp\SUMS"
+          Get-File -Url "$yt/SHA2-256SUMS" -OutFile "$tmp\SUMS"
           $sums = Get-Content "$tmp\SUMS"
           foreach ($name in 'yt-dlp_win.zip', 'yt-dlp.tar.gz') {
-            Get-File "$yt/$name" "$tmp\$name"
+            Get-File -Url "$yt/$name" -OutFile "$tmp\$name"
             $line = $sums | Where-Object { ($_ -split '\s+')[1] -eq $name }
             Assert-Hash "$tmp\$name" (($line -split '\s+')[0])
           }
 
           $zip = 'deno-x86_64-pc-windows-msvc.zip'
           $dn = "https://github.com/denoland/deno/releases/download/$env:DENO"
-          Get-File "$dn/$zip" "$tmp\$zip"
-          Get-File "$dn/$zip.sha256sum" "$tmp\deno.sha256sum"
+          Get-File -Url "$dn/$zip" -OutFile "$tmp\$zip"
+          Get-File -Url "$dn/$zip.sha256sum" -OutFile "$tmp\deno.sha256sum"
           $hash = [regex]::Match((Get-Content "$tmp\deno.sha256sum" -Raw), '\b[0-9a-fA-F]{64}\b').Value
           Assert-Hash "$tmp\$zip" $hash
 
@@ -133,6 +137,23 @@ jobs:
           Copy-Item "$tmp\deno\deno.exe" $bin
 
           $raw = "https://raw.githubusercontent.com/yt-dlp/yt-dlp/$env:YTDLP_COMMIT"
-          Get-File "$raw/LICENSE" "$lic/yt-dlp-LICENSE.txt"
-          Get-File "$raw/THIRD_PARTY_LICENSES.txt" "$lic/yt-dlp-THIRD_PARTY_LICENSES.txt"
-          Get-File 'https://www.gnu.org/licenses/gpl-3.0.txt'
+          Get-File -Url "$raw/LICENSE" -OutFile "$lic/yt-dlp-LICENSE.txt"
+          Get-File -Url "$raw/THIRD_PARTY_LICENSES.txt" -OutFile "$lic/yt-dlp-THIRD_PARTY_LICENSES.txt"
+          Get-File -Url 'https://raw.githubusercontent.com/spdx/license-list-data/master/text/GPL-3.0-or-later.txt' -OutFile "$lic/GPL-3.0.txt"
+          Get-File -Url "https://raw.githubusercontent.com/denoland/deno/$env:DENO/LICENSE.md" -OutFile "$lic/deno-LICENSE.md"
+          Copy-Item "$tmp\yt-dlp.tar.gz" $lic
+
+          foreach ($f in 'yt-dlp.exe', 'deno.exe', '_internal') {
+            if (-not (Test-Path "$bin/$f")) { throw "Missing from package: bin/$f" }
+          }
+          $denoPath = (Resolve-Path "$bin/deno.exe").Path
+          $log = (& "$bin/yt-dlp.exe" -v --ignore-config --no-js-runtimes --js-runtimes "deno:$denoPath" 2>&1) -join "`n"
+          Write-Host $log
+          if ($log -notmatch 'yt_dlp_ejs') { throw 'EJS scripts not detected' }
+          if ($log -notmatch 'JS runtimes: deno') { throw 'Deno not detected' }
+          $global:LASTEXITCODE = 0
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Harmonia-Alpha-windows-x64
+          path: dist/Harmonia
+          if-no-files-found: error
