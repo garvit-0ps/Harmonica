@@ -91,6 +91,41 @@ Future<AppTheme> loadTheme({required bool lightLogo}) async {
   }
 }
 
+Future<void> _selectTheme(StateController<AppTheme> notifier, AppTheme choice) async {
+  notifier.state = choice;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_key, choice.id);
+  } catch (e) {
+    debugPrint('Could not save theme: $e');
+  }
+}
+
+/// All twelve themes. A click applies the theme at once.
+class ThemeGrid extends ConsumerWidget {
+  const ThemeGrid({super.key, this.onPicked});
+  final VoidCallback? onPicked;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final current = ref.watch(themeProvider);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      for (final light in [true, false]) ...[
+        Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(light ? 'Light' : 'Dark', style: Theme.of(context).textTheme.titleSmall)),
+        Wrap(children: [
+          for (final t in appThemes.where((t) => t.light == light))
+            _Swatch(t, t.id == current.id, () {
+              _selectTheme(ref.read(themeProvider.notifier), t);
+              onPicked?.call();
+            }),
+        ]),
+      ],
+    ]);
+  }
+}
+
 class ThemeButton extends ConsumerWidget {
   const ThemeButton({super.key});
 
@@ -100,55 +135,30 @@ class ThemeButton extends ConsumerWidget {
         icon: Icon(ref.watch(themeProvider).light
             ? Icons.light_mode_outlined
             : Icons.dark_mode_outlined),
-        onPressed: () => _pick(context, ref),
+        onPressed: () {
+          FocusManager.instance.primaryFocus?.unfocus();
+          showDialog<void>(
+              context: context,
+              barrierColor: Colors.black26,
+              builder: (context) => Dialog(
+                    alignment: Alignment.topRight,
+                    insetPadding: const EdgeInsets.fromLTRB(16, 64, 16, 16),
+                    child: SizedBox(
+                      width: 320,
+                      child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(16),
+                          child: ThemeGrid(onPicked: () => Navigator.pop(context))),
+                    ),
+                  ));
+        },
       );
-
-  Future<void> _pick(BuildContext context, WidgetRef ref) async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    final messenger = ScaffoldMessenger.of(context);
-    final notifier = ref.read(themeProvider.notifier);
-    final current = ref.read(themeProvider);
-    final choice = await showDialog<AppTheme>(
-        context: context,
-        barrierColor: Colors.black26,
-        builder: (context) => Dialog(
-              alignment: Alignment.topRight,
-              insetPadding: const EdgeInsets.fromLTRB(16, 64, 16, 16),
-              child: SizedBox(
-                width: 320,
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    for (final light in [true, false]) ...[
-                      Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Text(light ? 'Light' : 'Dark',
-                              style: Theme.of(context).textTheme.titleSmall)),
-                      Wrap(children: [
-                        for (final t in appThemes.where((t) => t.light == light))
-                          _Swatch(t, t.id == current.id),
-                      ]),
-                    ],
-                  ]),
-                ),
-              ),
-            ));
-    if (choice == null) return;
-    notifier.state = choice;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setString(_key, choice.id)) throw Exception('not saved');
-    } catch (e) {
-      debugPrint('Could not save theme: $e');
-      messenger.showSnackBar(const SnackBar(content: Text('Could not save the theme.')));
-    }
-  }
 }
 
 class _Swatch extends StatelessWidget {
-  const _Swatch(this.theme, this.selected);
+  const _Swatch(this.theme, this.selected, this.onTap);
   final AppTheme theme;
   final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -158,7 +168,7 @@ class _Swatch extends StatelessWidget {
       button: true,
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: () => Navigator.pop(context, theme),
+        onTap: onTap,
         child: SizedBox(
           width: 96,
           child: Padding(
