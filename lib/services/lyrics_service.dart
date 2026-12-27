@@ -45,15 +45,14 @@ class LyricsService {
       if (length != null && (seconds is! num || (seconds - length.inSeconds).abs() > 12)) {
         continue;
       }
-      var text = item['plainLyrics'];
-      if (text is! String || text.trim().isEmpty) {
-        final synced = item['syncedLyrics'];
-        text = synced is String
-            ? synced.replaceAll(RegExp(r'^\[[^\]]*\] ?', multiLine: true), '')
-            : '';
+      final plain = item['plainLyrics'];
+      final synced = item['syncedLyrics'];
+      String text = plain is String ? plain : '';
+      if (text.trim().isEmpty && synced is String) {
+        text = synced.replaceAll(RegExp(r'^\[[^\]]*\] ?', multiLine: true), '');
       }
       if (item['instrumental'] == true) text = 'This track is marked as instrumental.';
-      if ((text as String).trim().isEmpty) continue;
+      if (text.trim().isEmpty) continue;
       return Lyrics(text.trim(), '${item['trackName']} • ${item['artistName']}');
     }
     return null;
