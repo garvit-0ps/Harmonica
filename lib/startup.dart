@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'theme.dart';
+
 enum Logo {
   dark('Dark Logo', 'assets/logo_dark.png', Color(0xFF0E0F13)),
   light('Light Logo', 'assets/logo_light.png', Color(0xFFF5F6FA));
@@ -12,8 +14,12 @@ enum Logo {
 }
 
 const _key = 'startup_logo';
-final logoProvider = StateProvider<Logo>((ref) => Logo.dark);
 
+/// The logo always matches the selected theme.
+final logoProvider =
+    Provider<Logo>((ref) => ref.watch(themeProvider).light ? Logo.light : Logo.dark);
+
+/// The choice saved by earlier versions.
 Future<Logo> loadLogo() async {
   try {
     final prefs = await SharedPreferences.getInstance();
@@ -98,36 +104,15 @@ class _StartupState extends ConsumerState<Startup> with SingleTickerProviderStat
   }
 }
 
+/// The header logo.
 class LogoSelector extends ConsumerWidget {
   const LogoSelector({super.key});
 
-  Future<void> _choose(BuildContext context, WidgetRef ref, Logo choice) async {
-    final notifier = ref.read(logoProvider.notifier);
-    final previous = notifier.state;
-    if (choice == previous) return;
-    final messenger = ScaffoldMessenger.of(context);
-    notifier.state = choice;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setString(_key, choice.name)) throw Exception('not saved');
-    } catch (e) {
-      debugPrint('Could not save logo choice: $e');
-      notifier.state = previous;
-      messenger.showSnackBar(const SnackBar(content: Text('Could not save the logo choice.')));
-    }
-  }
-
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final selected = ref.watch(logoProvider);
-    return PopupMenuButton<Logo>(
-      tooltip: 'Startup logo',
-      icon: const Icon(Icons.palette_outlined),
-      onSelected: (choice) => _choose(context, ref, choice),
-      itemBuilder: (_) => [
-        for (final logo in Logo.values)
-          CheckedPopupMenuItem(value: logo, checked: logo == selected, child: Text(logo.label)),
-      ],
-    );
-  }
+  Widget build(BuildContext context, WidgetRef ref) => Image.asset(ref.watch(logoProvider).asset,
+      width: 44,
+      height: 44,
+      fit: BoxFit.contain,
+      filterQuality: FilterQuality.medium,
+      semanticLabel: 'Harmonia');
 }
