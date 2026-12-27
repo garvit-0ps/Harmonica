@@ -23,3 +23,8 @@ flutter:
   assets:
     - assets/logo_dark.png
     - assets/logo_light.png
+
+# Local copy with a small equalizer hook (see third_party/just_audio_media_kit).
+dependency_overrides:
+  just_audio_media_kit:
+    path: third_party/just_audio_media_kit

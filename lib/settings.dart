@@ -2,34 +2,60 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio_media_kit/mediakit_player.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'services/equalizer.dart';
 import 'theme.dart';
 
 class AppSettings {
   const AppSettings(
-      {this.glass = true, this.tinted = true, this.endless = false, this.logo = 'auto'});
+      {this.glass = true,
+      this.tinted = true,
+      this.endless = false,
+      this.logo = 'auto',
+      this.eqPreset = 'off',
+      this.eqBands = const []});
   final bool glass, tinted, endless;
 
   /// 'auto' (follow the theme), 'dark' or 'light'.
   final String logo;
+  final String eqPreset;
 
-  AppSettings copyWith({bool? glass, bool? tinted, bool? endless, String? logo}) => AppSettings(
-      glass: glass ?? this.glass,
-      tinted: tinted ?? this.tinted,
-      endless: endless ?? this.endless,
-      logo: logo ?? this.logo);
+  /// Gains for the Custom preset.
+  final List<double> eqBands;
+
+  AppSettings copyWith(
+          {bool? glass,
+          bool? tinted,
+          bool? endless,
+          String? logo,
+          String? eqPreset,
+          List<double>? eqBands}) =>
+      AppSettings(
+          glass: glass ?? this.glass,
+          tinted: tinted ?? this.tinted,
+          endless: endless ?? this.endless,
+          logo: logo ?? this.logo,
+          eqPreset: eqPreset ?? this.eqPreset,
+          eqBands: eqBands ?? this.eqBands);
 }
 
 Future<AppSettings> loadSettings() async {
   try {
     final p = await SharedPreferences.getInstance();
     final logo = p.get('logo_override');
+    final preset = p.get('eq_preset');
+    final bands = p.get('eq_bands');
     return AppSettings(
         glass: p.get('glass_enabled') != false,
         tinted: p.get('glass_style') != 'clear',
         endless: p.get('endless_queue') == true,
-        logo: logo == 'dark' || logo == 'light' ? logo as String : 'auto');
+        logo: logo == 'dark' || logo == 'light' ? logo as String : 'auto',
+        eqPreset: preset is String && eqNames.containsKey(preset) ? preset : 'off',
+        eqBands: eqSanitize(bands is List
+            ? bands.map((b) => double.tryParse('$b') ?? 0)
+            : const <double>[]));
   } catch (e) {
     debugPrint('Could not read settings: $e');
     return const AppSettings();
@@ -37,11 +63,17 @@ Future<AppSettings> loadSettings() async {
 }
 
 class SettingsController extends StateNotifier<AppSettings> {
-  SettingsController([super.initial = const AppSettings()]);
+  SettingsController([super.initial = const AppSettings()]) {
+    applyEqualizer(state.eqPreset, state.eqBands);
+  }
   Future<void> _saving = Future.value();
 
   void change(AppSettings next) {
+    final old = state;
     state = next;
+    if (next.eqPreset != old.eqPreset || next.eqBands != old.eqBands) {
+      applyEqualizer(next.eqPreset, next.eqBands);
+    }
     // Writes run in order, so older values cannot overwrite newer ones.
     _saving = _saving.then((_) async {
       try {
@@ -50,6 +82,8 @@ class SettingsController extends StateNotifier<AppSettings> {
         await p.setString('glass_style', next.tinted ? 'tinted' : 'clear');
         await p.setBool('endless_queue', next.endless);
         await p.setString('logo_override', next.logo);
+        await p.setString('eq_preset', next.eqPreset);
+        await p.setStringList('eq_bands', [for (final b in next.eqBands) '$b']);
       } catch (e) {
         debugPrint('Could not save settings: $e');
       }
@@ -136,19 +170,75 @@ class SettingsView extends ConsumerWidget {
       const Text('This does not change the Windows or taskbar icon.'),
       const Divider(),
       heading('Equalizer'),
-      Wrap(spacing: 6, runSpacing: 6, children: [
-        for (final name in ['Off / Flat', 'Acoustic', 'Small Speakers', 'Bass Boosted', 'Custom'])
-          ChoiceChip(
-              label: Text(name), selected: name == 'Off / Flat', onSelected: null),
-      ]),
-      const Text('Unavailable: the Windows audio backend (just_audio_media_kit) '
-          'has no equalizer support.'),
+      const EqualizerSection(),
       const Divider(),
       heading('Crossfade'),
       const SwitchListTile(title: Text('Crossfade'), value: false, onChanged: null),
-      const Slider(min: 2, max: 8, value: 3, onChanged: null),
-      const Text('Unavailable: overlapping two songs needs a second player, '
-          'which Harmonia does not use.'),
+      const Text('Not built yet. It is the next upgrade.'),
+    ]);
+  }
+}
+
+class EqualizerSection extends ConsumerStatefulWidget {
+  const EqualizerSection({super.key});
+  @override
+  ConsumerState<EqualizerSection> createState() => _EqualizerSectionState();
+}
+
+class _EqualizerSectionState extends ConsumerState<EqualizerSection> {
+  /// Holds slider positions while dragging; applied on release.
+  List<double>? drag;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ref.watch(settingsProvider);
+    final controller = ref.read(settingsProvider.notifier);
+    final gains = drag ?? eqSanitize(s.eqBands);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final preset in eqNames.entries)
+          ChoiceChip(
+              label: Text(preset.value),
+              selected: s.eqPreset == preset.key,
+              onSelected: (_) => controller.change(s.copyWith(eqPreset: preset.key))),
+      ]),
+      ValueListenableBuilder<bool>(
+          valueListenable: MediaKitPlayer.equalizerFailed,
+          builder: (_, failed, __) => failed
+              ? Text(
+                  'The audio engine rejected the equalizer, so it is off. '
+                  'Play the song again.',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error))
+              : const SizedBox.shrink()),
+      if (s.eqPreset == 'custom') ...[
+        for (var i = 0; i < eqFrequencies.length; i++)
+          Row(children: [
+            SizedBox(
+                width: 52,
+                child: Text(eqFrequencies[i] < 1000
+                    ? '${eqFrequencies[i]} Hz'
+                    : '${eqFrequencies[i] ~/ 1000} kHz')),
+            Expanded(
+                child: Slider(
+                    min: -eqMaxGain,
+                    max: eqMaxGain,
+                    divisions: 24,
+                    value: gains[i],
+                    onChanged: (v) => setState(() => drag = [...gains]..[i] = v),
+                    onChangeEnd: (v) {
+                      final next = [...gains]..[i] = v;
+                      setState(() => drag = null);
+                      controller.change(ref.read(settingsProvider).copyWith(eqBands: next));
+                    })),
+            SizedBox(width: 52, child: Text('${gains[i].round()} dB')),
+          ]),
+        TextButton(
+            onPressed: () {
+              setState(() => drag = null);
+              controller.change(s.copyWith(eqBands: eqSanitize(const [])));
+            },
+            child: const Text('Reset to flat')),
+      ],
     ]);
   }
 }
