@@ -16,6 +16,17 @@ class PlayQueue {
     _reorder();
   }
 
+  /// Adds [count] tracks after the existing ones, keeping the current order.
+  void extend(int count) {
+    final added = List.generate(count, (i) => _length + i);
+    if (shuffle) added.shuffle(Random());
+    _order.addAll(added);
+    _length += count;
+  }
+
+  /// Positions still to be played, in playing order.
+  List<int> get upcoming => _length == 0 ? [] : _order.sublist(_order.indexOf(index) + 1);
+
   void toggleShuffle() {
     shuffle = !shuffle;
     _reorder();
