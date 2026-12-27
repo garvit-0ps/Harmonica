@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'popups.dart';
 import 'search.dart';
+import 'services/crossfade.dart';
 import 'services/play_queue.dart';
 import 'services/recommendations.dart';
 import 'services/youtube_service.dart';
@@ -20,6 +21,12 @@ final youtubeProvider = Provider((ref) {
   return service;
 });
 final playerProvider = Provider((ref) {
+  final player = AudioPlayer();
+  ref.onDispose(player.dispose);
+  return player;
+});
+/// The hidden second player, used only for crossfading.
+final sparePlayerProvider = Provider((ref) {
   final player = AudioPlayer();
   ref.onDispose(player.dispose);
   return player;
@@ -81,23 +88,35 @@ class _HomeState extends ConsumerState<Home> {
   int searchRequest = 0, playRequest = 0, queueVersion = 0;
   DateTime? lastRecommendation;
   double lastVolume = 1;
-  AudioPlayer get player => ref.read(playerProvider);
+  late final Crossfader fader;
+
+  /// The player in charge. It changes after each crossfade.
+  AudioPlayer get player => fader.active;
 
   @override
   void initState() {
     super.initState();
-    player.playbackEventStream.listen((_) {}, onError: (Object e, StackTrace s) {
-      debugPrint(describeError(e));
-      if (ready) recover(e);
-    });
-    player.processingStateStream.distinct().listen((state) {
-      if (state == ProcessingState.completed) finished();
-    });
+    final decks = [ref.read(playerProvider), ref.read(sparePlayerProvider)];
+    fader = Crossfader(first: decks[0], second: decks[1], upNext: upNext, onSwap: swapped);
+    for (final deck in decks) {
+      deck.playbackEventStream.listen((_) {}, onError: (Object e, StackTrace s) {
+        debugPrint(describeError(e));
+        if (!identical(deck, player)) {
+          fader.spareFailed();
+        } else if (ready) {
+          recover(e);
+        }
+      });
+      deck.processingStateStream.distinct().listen((state) {
+        if (identical(deck, player) && state == ProcessingState.completed) finished();
+      });
+    }
   }
 
   @override
   void dispose() {
     queueVersion++;
+    fader.dispose();
     panelFocus.dispose();
     super.dispose();
   }
@@ -143,6 +162,28 @@ class _HomeState extends ConsumerState<Home> {
     }
   }
 
+  /// The song to crossfade into, if a crossfade should happen.
+  Track? upNext() {
+    if (!ref.read(settingsProvider).crossfade || !ready || tracks.isEmpty) return null;
+    if (queue.repeat == Repeat.one) return null;
+    final i = queue.next;
+    return i == null || i == queue.index ? null : tracks[i];
+  }
+
+  /// A crossfade finished: the new song is now the current one.
+  void swapped(String videoId) {
+    final i = tracks.indexWhere((t) => t.videoId == videoId);
+    if (!mounted || i < 0) return;
+    playRequest++;
+    setState(() {
+      queue.index = i;
+      ready = true;
+      resolving = false;
+      retried = false;
+    });
+    extendQueue();
+  }
+
   void say(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -183,6 +224,7 @@ class _HomeState extends ConsumerState<Home> {
 
   Future<void> load(int? i, {Duration at = Duration.zero, bool retry = false}) async {
     if (i == null || !mounted) return;
+    fader.reset();
     final mine = ++playRequest;
     bool stale() => !mounted || mine != playRequest;
     setState(() {
@@ -232,6 +274,8 @@ class _HomeState extends ConsumerState<Home> {
 
   void finished() {
     if (!ready) return;
+    // The old song ended during a fade: hand over now.
+    if (fader.completeNow()) return;
     final length = tracks[queue.index].duration;
     final endedEarly = length != null && length - player.position > const Duration(seconds: 15);
     if (endedEarly && !retried) {
@@ -244,8 +288,11 @@ class _HomeState extends ConsumerState<Home> {
   void togglePlay() {
     if (!ready || player.processingState == ProcessingState.completed) {
       load(queue.index);
+    } else if (player.playing) {
+      fader.interrupt();
+      player.pause();
     } else {
-      player.playing ? player.pause() : player.play();
+      player.play();
     }
   }
 
@@ -424,25 +471,22 @@ class _HomeState extends ConsumerState<Home> {
               Text(track.channel, maxLines: 1, overflow: TextOverflow.ellipsis),
           ])),
     ]);
-    final volume = StreamBuilder<double>(
-        stream: player.volumeStream,
-        builder: (_, snapshot) {
-          final value = (snapshot.data ?? player.volume).clamp(0.0, 1.0);
-          return Row(children: [
-            IconButton(
-                tooltip: value == 0 ? 'Unmute' : 'Mute',
-                icon: Icon(value == 0 ? Icons.volume_off : Icons.volume_up),
-                onPressed: () {
-                  if (value > 0) {
-                    lastVolume = value;
-                    player.setVolume(0);
-                  } else {
-                    player.setVolume(lastVolume);
-                  }
-                }),
-            Expanded(child: Slider(value: value, onChanged: player.setVolume)),
-          ]);
-        });
+    final volume = ValueListenableBuilder<double>(
+        valueListenable: fader.volume,
+        builder: (_, value, __) => Row(children: [
+              IconButton(
+                  tooltip: value == 0 ? 'Unmute' : 'Mute',
+                  icon: Icon(value == 0 ? Icons.volume_off : Icons.volume_up),
+                  onPressed: () {
+                    if (value > 0) {
+                      lastVolume = value;
+                      fader.setVolume(0);
+                    } else {
+                      fader.setVolume(lastVolume);
+                    }
+                  }),
+              Expanded(child: Slider(value: value, onChanged: fader.setVolume)),
+            ]));
     return GlassSurface(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -530,7 +574,10 @@ class _HomeState extends ConsumerState<Home> {
                         value: position.inMilliseconds.toDouble(),
                         onChanged: total == Duration.zero
                             ? null
-                            : (v) => player.seek(Duration(milliseconds: v.round())))),
+                            : (v) {
+                                fader.interrupt();
+                                player.seek(Duration(milliseconds: v.round()));
+                              })),
                 Text(formatTime(total)),
               ]),
             ]);

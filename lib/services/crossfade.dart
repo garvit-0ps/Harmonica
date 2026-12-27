@@ -1,0 +1,220 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:just_audio/just_audio.dart';
+
+import 'youtube_service.dart';
+
+const crossfadeDuration = Duration(seconds: 6);
+
+/// The next stream is fetched this early, because extraction takes a while.
+const _prepareAhead = Duration(seconds: 40);
+const _shortestFade = Duration(milliseconds: 1500);
+const _shortestTrack = Duration(seconds: 20);
+const _settle = Duration(milliseconds: 1500);
+
+/// Volumes of the old and new song at [t] (0 to 1), as fractions of the
+/// user's volume. The engine (mpv) cubes the volume, so cube roots give an
+/// equal-power mix.
+(double, double) crossfadeLevels(double t) {
+  final angle = t.clamp(0.0, 1.0) * pi / 2;
+  return (pow(cos(angle), 1 / 3).toDouble(), pow(sin(angle), 1 / 3).toDouble());
+}
+
+enum _Stage { idle, preparing, ready, fading }
+
+/// Owns two players. [active] is the one the app controls; the other is hidden
+/// and only used to bring in the next song. They trade places after a fade.
+class Crossfader {
+  Crossfader(
+      {required AudioPlayer first,
+      required AudioPlayer second,
+      required this.upNext,
+      required this.onSwap})
+      : _active = first,
+        _spare = second {
+    _timer = Timer.periodic(const Duration(milliseconds: 100), (_) => _tick());
+  }
+
+  /// The song to blend into, or null when there should be no crossfade.
+  final Track? Function() upNext;
+
+  /// Called with the new song's ID once it has taken over.
+  final ValueChanged<String> onSwap;
+
+  /// The volume the user chose. Fades never change it.
+  final volume = ValueNotifier<double>(1);
+
+  AudioPlayer _active, _spare;
+  AudioPlayer get active => _active;
+
+  /// Separate from playback's service, so extractions don't cancel each other.
+  YoutubeService? _service;
+  late final Timer _timer;
+  _Stage _stage = _Stage.idle;
+  String? _videoId, _failedId;
+  int _generation = 0;
+  DateTime _holdUntil = DateTime(0);
+  final _clock = Stopwatch();
+  Duration _length = crossfadeDuration;
+
+  void setVolume(double value) {
+    volume.value = value;
+    if (value == 0) interrupt();
+    // During a fade, the next step picks up the new value.
+    if (_stage != _Stage.fading) _active.setVolume(value);
+  }
+
+  /// The user paused, sought or muted: stop any overlap and keep this song.
+  void interrupt() {
+    _holdUntil = DateTime.now().add(_settle);
+    if (_stage != _Stage.fading) return;
+    _stage = _Stage.ready;
+    _clock.stop();
+    _active.setVolume(volume.value);
+    _spare.setVolume(0);
+    _spare.pause();
+    _spare.seek(Duration.zero);
+  }
+
+  /// Throws away whatever was prepared or fading.
+  void reset() {
+    final old = _stage;
+    _generation++;
+    _stage = _Stage.idle;
+    _videoId = null;
+    _failedId = null;
+    _clock.stop();
+    if (old == _Stage.idle) return;
+    if (old == _Stage.fading) _active.setVolume(volume.value);
+    // Closing also ends a yt-dlp run that is still going.
+    _service?.close();
+    _service = null;
+    _spare.setVolume(0);
+    _spare.stop();
+  }
+
+  /// The hidden player could not use its stream.
+  void spareFailed() {
+    if (_stage != _Stage.idle) _giveUp();
+  }
+
+  /// Finishes a running fade at once. Returns false if none was running.
+  bool completeNow() {
+    if (_stage != _Stage.fading) return false;
+    final id = _videoId!;
+    _generation++;
+    _stage = _Stage.idle;
+    _videoId = null;
+    _failedId = null;
+    _clock.stop();
+    final old = _active;
+    _active = _spare;
+    _spare = old;
+    _active.setVolume(volume.value);
+    old.setVolume(0);
+    old.stop();
+    onSwap(id);
+    return true;
+  }
+
+  void dispose() {
+    _timer.cancel();
+    _generation++;
+    _service?.close();
+    volume.dispose();
+  }
+
+  /// Skips this song's crossfade, so a failure is not retried in a loop.
+  void _giveUp() {
+    final id = _videoId;
+    reset();
+    _failedId = id;
+  }
+
+  void _tick() {
+    final next = upNext();
+    if (next == null) {
+      reset();
+      return;
+    }
+    // Shuffle, repeat or a new queue may have changed what comes next.
+    if (_stage != _Stage.idle && next.videoId != _videoId) reset();
+
+    final total = _active.duration;
+    if (total == null || total < _shortestTrack) return;
+    final remaining = total - _active.position;
+    final state = _active.processingState;
+
+    switch (_stage) {
+      case _Stage.idle:
+        if (_active.playing &&
+            state != ProcessingState.completed &&
+            remaining <= _prepareAhead &&
+            next.videoId != _failedId) {
+          _prepare(next);
+        }
+      case _Stage.preparing:
+        break;
+      case _Stage.ready:
+        if (_active.playing &&
+            state == ProcessingState.ready &&
+            volume.value > 0 &&
+            remaining <= crossfadeDuration &&
+            remaining >= _shortestFade &&
+            DateTime.now().isAfter(_holdUntil)) {
+          _start(remaining);
+        }
+      case _Stage.fading:
+        _active.playing ? _step() : interrupt();
+    }
+  }
+
+  Future<void> _prepare(Track next) async {
+    final mine = ++_generation;
+    bool stale() => mine != _generation;
+    _stage = _Stage.preparing;
+    _videoId = next.videoId;
+    final deck = _spare;
+    try {
+      final service = _service ??= YoutubeService();
+      final stream = await service.audioUrl(next.videoId);
+      if (stale()) return;
+      await deck.stop();
+      if (stale()) return;
+      await deck.setVolume(0);
+      if (stale()) return;
+      await deck
+          .setAudioSource(AudioSource.uri(stream.url, headers: stream.headers))
+          .timeout(const Duration(seconds: 30));
+      if (stale()) return;
+      _stage = _Stage.ready;
+    } catch (e) {
+      if (stale()) return;
+      debugPrint('Crossfade skipped. ${describeError(e)}');
+      _giveUp();
+    }
+  }
+
+  void _start(Duration remaining) {
+    _stage = _Stage.fading;
+    _length = remaining < crossfadeDuration ? remaining : crossfadeDuration;
+    _clock
+      ..reset()
+      ..start();
+    _spare.setVolume(0);
+    _spare.play();
+  }
+
+  void _step() {
+    final t = _clock.elapsedMicroseconds / _length.inMicroseconds;
+    if (t >= 1) {
+      completeNow();
+      return;
+    }
+    final (out, into) = crossfadeLevels(t);
+    _active.setVolume(out * volume.value);
+    _spare.setVolume(into * volume.value);
+  }
+}
