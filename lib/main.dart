@@ -387,9 +387,9 @@ class _HomeState extends ConsumerState<Home> {
                 onTap: () {
                   queueVersion++;
                   lastRecommendation = null;
-                  tracks = List.of(results);
-                  queue.start(tracks.length, i);
-                  load(i);
+                  tracks = [t];
+                  queue.start(1, 0);
+                  load(0);
                 },
                 trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                   if (active) Icon(Icons.graphic_eq, color: scheme.primary),
