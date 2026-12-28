@@ -9,14 +9,18 @@ import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 
 import 'dock.dart';
 import 'home_page.dart';
+import 'mini_player.dart';
 import 'now_playing.dart';
 import 'playlist_page.dart';
 import 'popups.dart';
 import 'search.dart';
 import 'services/crossfade.dart';
 import 'services/library_store.dart';
+import 'services/mix_service.dart';
 import 'services/play_queue.dart';
 import 'services/recommendations.dart';
+import 'services/smart_search.dart';
+import 'services/window.dart';
 import 'services/youtube_service.dart';
 import 'settings.dart';
 import 'sidebar.dart';
@@ -101,6 +105,9 @@ class _HomeState extends ConsumerState<Home> {
   bool failed = false, recommending = false;
   int searchRequest = 0, playRequest = 0, queueVersion = 0;
   DateTime? lastRecommendation;
+  String? corrected;
+  bool mini = false;
+  final window = MiniWindow();
   late final Crossfader fader;
 
   /// The player in charge. It changes after each crossfade.
@@ -267,8 +274,10 @@ class _HomeState extends ConsumerState<Home> {
     final version = queueVersion;
     final current = tracks[queue.index];
     try {
-      final found =
-          await similarTracks(ref.read(suggestionClientProvider), current, List.of(tracks));
+      final client = ref.read(suggestionClientProvider);
+      final avoid = [...tracks, ...ref.read(libraryProvider).history];
+      final found = await autoplaySongs(
+          current, avoid, () => similarTracks(client, current, avoid));
       if (!mounted || version != queueVersion) return;
       if (!ref.read(settingsProvider).endless) return;
       if (tracks[queue.index].videoId != current.videoId) return;
@@ -330,19 +339,22 @@ class _HomeState extends ConsumerState<Home> {
       page = (kind: PageKind.search, id: null);
       message = '';
       results = [];
+      corrected = null;
     });
     try {
-      final found = await ref.read(youtubeProvider).search(words);
+      final (found, fixed) = await smartSearch(words, ref.read(youtubeProvider).search,
+          ref.read(suggestionClientProvider).search.getQuerySuggestions);
       if (!mounted || mine != searchRequest) return;
       setState(() {
         results = found;
+        corrected = fixed;
         message = found.isEmpty ? 'No results. Try different words.' : '';
       });
     } catch (e) {
       debugPrint(describeError(e));
       if (mounted && mine == searchRequest) {
         setState(() {
-          failed = true;
+          failed = isConnectionError(e);
           message = describeError(e);
         });
       }
@@ -436,6 +448,19 @@ class _HomeState extends ConsumerState<Home> {
       if (on) extendQueue();
     });
     final track = tracks.isEmpty ? null : tracks[queue.index];
+    if (mini && track != null) {
+      return MiniPlayer(
+          track: track,
+          player: player,
+          busy: resolving,
+          onPrevious: queue.previous == null ? null : () => load(queue.previous),
+          onPlay: togglePlay,
+          onNext: queue.next == null ? null : () => load(queue.next),
+          onExpand: () {
+            window.restore(View.of(context).devicePixelRatio);
+            setState(() => mini = false);
+          });
+    }
     return Scaffold(
       body: CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): closePanel},
@@ -456,7 +481,8 @@ class _HomeState extends ConsumerState<Home> {
                     child: Center(
                         child: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 640),
-                            child: SearchBox(onSearch: search, focusNode: searchFocus)))),
+                            child: SearchBox(
+                                onSearch: search, onPlay: playOne, focusNode: searchFocus)))),
                 const SizedBox(width: 8),
                 const ThemeButton(),
                 IconButton(
@@ -549,7 +575,14 @@ class _HomeState extends ConsumerState<Home> {
       onSeek: seek,
       onOpen: () => openNow(NowView.art),
       onQueue: () => openNow(NowView.queue),
-      onClose: stopAll);
+      onClose: stopAll,
+      onMini: () {
+        if (window.shrink(View.of(context))) {
+          setState(() => mini = true);
+        } else {
+          say('The mini player could not be opened.');
+        }
+      });
 
   Widget nowPanel(Track track) => Focus(
       focusNode: nowFocus,
@@ -614,9 +647,15 @@ class _HomeState extends ConsumerState<Home> {
     final scheme = Theme.of(context).colorScheme;
     return ListView.builder(
         padding: EdgeInsets.fromLTRB(12, 12, 12, bottom),
-        itemCount: results.length,
-        itemBuilder: (_, i) {
-          final t = results[i];
+        itemCount: results.length + (corrected == null ? 0 : 1),
+        itemBuilder: (_, n) {
+          if (corrected != null && n == 0) {
+            return Padding(
+                padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+                child: Text('Showing results for: $corrected',
+                    style: TextStyle(color: scheme.onSurfaceVariant)));
+          }
+          final t = results[n - (corrected == null ? 0 : 1)];
           final active = tracks.isNotEmpty && tracks[queue.index].videoId == t.videoId;
           final length = t.duration == null ? '' : ' • ${formatTime(t.duration!)}';
           return Padding(

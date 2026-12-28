@@ -28,12 +28,13 @@ class PlayerDock extends ConsumerStatefulWidget {
       required this.onSeek,
       required this.onOpen,
       required this.onQueue,
-      required this.onClose});
+      required this.onClose,
+      required this.onMini});
   final Track track;
   final PlayQueue queue;
   final Crossfader fader;
   final bool ready, resolving;
-  final VoidCallback onShuffle, onPlay, onRepeat, onOpen, onQueue, onClose;
+  final VoidCallback onShuffle, onPlay, onRepeat, onOpen, onQueue, onClose, onMini;
   final VoidCallback? onPrevious, onNext;
   final ValueChanged<Duration> onSeek;
 
@@ -215,7 +216,9 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
                   'Turn shuffle on': widget.onShuffle,
                 'Change repeat (${repeat.name})': widget.onRepeat,
                 if (!roomy) 'Up Next': widget.onQueue,
+                'Mini player': widget.onMini,
               }),
+            if (full) button('Mini player', Icons.picture_in_picture_alt, widget.onMini),
             button('Stop and clear', Icons.close, widget.onClose),
           ]),
         );

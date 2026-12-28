@@ -6,6 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' show YoutubeExplode;
 
+import 'services/music_filter.dart';
+import 'services/youtube_service.dart';
+import 'widgets.dart';
+
 const _key = 'search_history';
 
 /// Newest first, no case-insensitive duplicates, at most 15.
@@ -58,7 +62,9 @@ final suggestionClientProvider = Provider((ref) {
 });
 
 class SearchBox extends ConsumerStatefulWidget {
-  const SearchBox({super.key, required this.onSearch, this.focusNode});
+  const SearchBox(
+      {super.key, required this.onSearch, required this.onPlay, this.focusNode});
+  final ValueChanged<Track> onPlay;
   final ValueChanged<String> onSearch;
 
   /// Lets the sidebar put the cursor in the box.
@@ -74,7 +80,8 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
   final overlay = OverlayPortalController();
   final highlightKey = GlobalKey();
   List<String> suggestions = [];
-  Timer? debounce;
+  Timer? debounce, songDebounce;
+  List<Track> songs = [];
   int request = 0, highlight = -1;
   bool open = false;
 
@@ -94,6 +101,7 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
   @override
   void dispose() {
     debounce?.cancel();
+    songDebounce?.cancel();
     request++;
     text.dispose();
     if (widget.focusNode == null) focus.dispose();
@@ -109,14 +117,17 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
   /// Called for typing only. Setting the text from code does not trigger it.
   void changed(String value) {
     debounce?.cancel();
+    songDebounce?.cancel();
     final mine = ++request;
     setState(() {
       open = true;
       highlight = -1;
       suggestions = [];
+      songs = [];
     });
     final q = value.trim();
     if (q.length < 2) return;
+    songDebounce = Timer(const Duration(milliseconds: 400), () => findSongs(q, mine));
     debounce = Timer(const Duration(milliseconds: 300), () async {
       try {
         final found = await ref
@@ -133,7 +144,35 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
     });
   }
 
+  Future<void> findSongs(String q, int mine) async {
+    try {
+      final found = await ref
+          .read(suggestionClientProvider)
+          .search
+          .search(q)
+          .timeout(const Duration(seconds: 10));
+      if (!mounted || mine != request) return;
+      setState(() {
+        highlight = -1;
+        songs = [
+          for (final v in found)
+            if (!v.isLive && isSong(v.title, v.duration))
+              Track(v.id.value, v.title, v.author, v.duration, v.thumbnails.mediumResUrl)
+        ].take(4).toList();
+      });
+    } catch (e) {
+      debugPrint('No song matches: ${e.runtimeType}');
+    }
+  }
+
+  void play(Track track) {
+    dismiss();
+    focus.unfocus();
+    widget.onPlay(track);
+  }
+
   void dismiss() {
+    songDebounce?.cancel();
     debounce?.cancel();
     request++;
     if (!mounted) return;
@@ -156,7 +195,8 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
   KeyEventResult onKey(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent || !open) return KeyEventResult.ignored;
     final list = items(ref.read(historyProvider));
-    if (list.isEmpty) return KeyEventResult.ignored;
+    final count = songs.length + list.length;
+    if (count == 0) return KeyEventResult.ignored;
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.escape) {
       dismiss();
@@ -169,7 +209,7 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
             : 0;
     if (step == 0) return KeyEventResult.ignored;
     setState(() => highlight =
-        highlight < 0 && step < 0 ? list.length - 1 : (highlight + step) % list.length);
+        highlight < 0 && step < 0 ? count - 1 : (highlight + step) % count);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = highlightKey.currentContext;
       if (target != null) Scrollable.ensureVisible(target, alignment: 0.5);
@@ -198,11 +238,30 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
                   trailing: TextButton(
                       onPressed: () => ref.read(historyProvider.notifier).clear(),
                       child: const Text('Clear all'))),
-            for (var i = 0; i < list.length; i++)
+            // Playable songs first, then text suggestions. Both share the highlight.
+            for (var i = 0; i < songs.length; i++)
               ListTile(
                 key: i == highlight ? highlightKey : null,
-                dense: true,
                 selected: i == highlight,
+                selectedTileColor: scheme.primaryContainer,
+                leading: Art(songs[i].thumbnail, size: 44),
+                title: Text(songs[i].title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(songs[i].channel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12)),
+                trailing: Text(formatTime(songs[i].duration!)),
+                onTap: () => play(songs[i]),
+              ),
+            if (songs.isNotEmpty && list.isNotEmpty) const Divider(),
+            for (var i = 0; i < list.length; i++)
+              ListTile(
+                key: i + songs.length == highlight ? highlightKey : null,
+                dense: true,
+                selected: i + songs.length == highlight,
                 selectedTileColor: scheme.primaryContainer,
                 leading: Icon(recent ? Icons.history : Icons.search, size: 18),
                 title: Text(list[i], maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -235,7 +294,7 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
       child: LayoutBuilder(
         builder: (_, box) => OverlayPortal(
           controller: overlay,
-          overlayChildBuilder: (_) => !open || list.isEmpty
+          overlayChildBuilder: (_) => !open || (list.isEmpty && songs.isEmpty)
               ? const SizedBox.shrink()
               : Positioned(
                   width: box.maxWidth,
@@ -261,8 +320,16 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
                 onTap: () {
                   if (!open) changed(text.text);
                 },
-                onSubmitted: (value) => submit(
-                    open && highlight >= 0 && highlight < list.length ? list[highlight] : value),
+                onSubmitted: (value) {
+                  final at = open ? highlight : -1;
+                  if (at >= 0 && at < songs.length) {
+                    play(songs[at]);
+                  } else if (at >= songs.length && at - songs.length < list.length) {
+                    submit(list[at - songs.length]);
+                  } else {
+                    submit(value);
+                  }
+                },
                 decoration: InputDecoration(
                   isDense: true,
                   filled: true,
