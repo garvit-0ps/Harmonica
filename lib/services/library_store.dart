@@ -78,6 +78,12 @@ class LibraryController extends StateNotifier<LibraryData> {
     });
   }
 
+  /// Applies a change and completes once it has been saved.
+  Future<void> apply(LibraryData Function(LibraryData) change) {
+    _set(change(state));
+    return _saving;
+  }
+
   void toggleFavorite(Track track) => _set(state.toggleFavorite(track));
   void heard(Track track) => _set(state.heard(track));
   void countPlay(Track track) => _set(state.countPlay(track));

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'account_section.dart';
 import 'eq_section.dart';
 import 'services/equalizer.dart';
 
@@ -192,6 +193,8 @@ class SettingsView extends ConsumerWidget {
         padding: const EdgeInsets.only(top: 12, bottom: 8),
         child: Text(text, style: Theme.of(context).textTheme.titleMedium));
     return ListView(padding: const EdgeInsets.all(16), children: [
+      const AccountSection(),
+      const Divider(),
       heading('Liquid Glass'),
       SwitchListTile(
           title: const Text('Liquid Glass'),

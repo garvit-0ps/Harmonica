@@ -22,6 +22,7 @@ import 'services/recommendations.dart';
 import 'services/smart_search.dart';
 import 'services/window.dart';
 import 'services/youtube_service.dart';
+import 'services/youtube_sync.dart';
 import 'settings.dart';
 import 'sidebar.dart';
 import 'startup.dart';
@@ -116,6 +117,8 @@ class _HomeState extends ConsumerState<Home> {
   @override
   void initState() {
     super.initState();
+    // Created at startup so that a sync paused for quota can resume.
+    ref.read(youtubeSyncProvider);
     final decks = [ref.read(playerProvider), ref.read(sparePlayerProvider)];
     fader = Crossfader(first: decks[0], second: decks[1], upNext: upNext, onSwap: swapped);
     for (final deck in decks) {
