@@ -11,7 +11,6 @@ class AccountSection extends ConsumerStatefulWidget {
 
 class _AccountSectionState extends ConsumerState<AccountSection> {
   final id = TextEditingController(), secret = TextEditingController();
-  bool editing = false;
 
   @override
   void dispose() {
@@ -24,45 +23,62 @@ class _AccountSectionState extends ConsumerState<AccountSection> {
   Widget build(BuildContext context) {
     final s = ref.watch(youtubeSyncProvider);
     final sync = ref.read(youtubeSyncProvider.notifier);
-    final form = !s.hasClient || editing;
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    final canSignIn = s.hasBuiltIn || s.hasCustom;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text('YouTube account', style: Theme.of(context).textTheme.titleMedium),
       const SizedBox(height: 8),
       Text(s.signedIn ? 'Signed in: ${s.who}' : 'Signed out'),
-      if (!s.signedIn && form) ...[
-        const SizedBox(height: 8),
-        TextField(controller: id, decoration: const InputDecoration(labelText: 'Client ID')),
-        TextField(
-            controller: secret,
-            obscureText: true,
-            decoration: const InputDecoration(labelText: 'Client Secret')),
-      ],
       const SizedBox(height: 8),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        if (s.signedIn) ...[
-          FilledButton(onPressed: s.busy ? null : sync.sync, child: const Text('Sync now')),
-          OutlinedButton(
-              onPressed: s.busy ? null : sync.signOut, child: const Text('Sign Out')),
-        ] else ...[
-          FilledButton(
-              onPressed: s.busy
-                  ? null
-                  : () {
-                      final data = sync.account.data;
-                      sync.signIn(form ? id.text : data['id'] ?? '',
-                          form ? secret.text : data['secret'] ?? '');
-                    },
-              child: const Text('Sign in with Google')),
-          if (!form)
-            TextButton(
-                onPressed: () => setState(() => editing = true),
-                child: const Text('Change credentials')),
-        ],
-      ]),
+      if (s.signedIn) ...[
+        FilledButton.icon(
+            onPressed: s.busy ? null : () => sync.sync(upload: false),
+            icon: const Icon(Icons.download),
+            label: const Text('Import from YouTube')),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+            onPressed: s.busy ? null : () => sync.sync(),
+            icon: const Icon(Icons.sync),
+            label: const Text('Two-way sync')),
+        const Text('Two-way sync uploads your Harmonia playlists as private playlists. '
+            'Songs removed on one side are removed on the other.'),
+        TextButton(onPressed: s.busy ? null : sync.signOut, child: const Text('Sign Out')),
+      ] else ...[
+        if (canSignIn)
+          FilledButton.icon(
+              onPressed: s.busy ? null : () => sync.signIn(),
+              icon: const Icon(Icons.login),
+              label: const Text('Sign in with Google')),
+        if (!s.hasBuiltIn)
+          const Text('This build has no built-in Google sign-in. '
+              'You can use your own credentials below.'),
+        ExpansionTile(
+            key: ValueKey(s.hasBuiltIn),
+            initiallyExpanded: !s.hasBuiltIn && !s.hasCustom,
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Advanced: Use custom OAuth credentials'),
+            children: [
+              if (s.hasCustom) ...[
+                const Text('Your saved credentials are being used.'),
+                TextButton(
+                    onPressed: s.busy ? null : sync.forgetCustom,
+                    child: const Text('Remove them')),
+              ],
+              TextField(
+                  controller: id, decoration: const InputDecoration(labelText: 'Client ID')),
+              TextField(
+                  controller: secret,
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: 'Client Secret')),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                  onPressed: s.busy
+                      ? null
+                      : () => sync.signIn(customId: id.text, customSecret: secret.text),
+                  child: const Text('Sign in with these')),
+            ]),
+      ],
       if (s.busy) const LinearProgressIndicator(),
       if (s.message.isNotEmpty) Text(s.message),
-      const Text('Sync now uploads your Harmonia playlists to this account as private '
-          'playlists. Songs removed on one side are removed on the other.'),
     ]);
   }
 }

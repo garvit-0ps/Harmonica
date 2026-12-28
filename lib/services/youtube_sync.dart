@@ -17,11 +17,12 @@ const likedId = 'yt_liked';
 class SyncStatus {
   const SyncStatus(
       {this.signedIn = false,
-      this.hasClient = false,
+      this.hasBuiltIn = false,
+      this.hasCustom = false,
       this.busy = false,
       this.who = '',
       this.message = ''});
-  final bool signedIn, hasClient, busy;
+  final bool signedIn, hasBuiltIn, hasCustom, busy;
   final String who, message;
 }
 
@@ -45,7 +46,8 @@ class YoutubeSync extends StateNotifier<SyncStatus> {
     final d = account.data;
     state = SyncStatus(
         signedIn: account.signedIn,
-        hasClient: account.hasClient,
+        hasBuiltIn: account.hasBuiltIn,
+        hasCustom: account.hasCustom,
         busy: busy,
         who: [d['name'], d['email']].where((s) => s != null && s.isNotEmpty).join(' • '),
         message: message);
@@ -65,7 +67,10 @@ class YoutubeSync extends StateNotifier<SyncStatus> {
 
   Future<void> _resume() async {
     final paused = _saved['paused'];
-    if (paused is String && paused != _quotaDay() && account.signedIn) await sync();
+    if (paused is String && paused != _quotaDay() && account.signedIn) {
+      // Resume the same kind of run: an import never turns into an upload.
+      await sync(upload: _saved['pausedUpload'] != false);
+    }
   }
 
   String get _progressKey => 'yt_sync_${account.data['sub']}';
@@ -77,16 +82,22 @@ class YoutubeSync extends StateNotifier<SyncStatus> {
   }
 
   Future<void> _persist() async {
+    if (_saved['day'] != _quotaDay()) {
+      _saved['day'] = _quotaDay();
+      _saved['units'] = 0;
+    }
+    _saved['units'] = (_saved['units'] as int? ?? 0) + account.spent;
+    account.spent = 0;
     await (await SharedPreferences.getInstance()).setString(_progressKey, jsonEncode(_saved));
   }
 
-  Future<void> signIn(String id, String secret) async {
+  Future<void> signIn({String? customId, String? customSecret}) async {
     if (state.busy) return;
     _show('Finish signing in using your browser…', busy: true);
     try {
-      await account.signIn(id.trim(), secret.trim());
+      await account.signIn(customId: customId, customSecret: customSecret);
       await _loadProgress();
-      _show('Signed in. Press Sync now to begin.');
+      _show('Signed in. You can import now.');
     } on TimeoutException {
       _show('Sign-in timed out. Try again.');
     } on SignInNeeded {
@@ -96,24 +107,32 @@ class YoutubeSync extends StateNotifier<SyncStatus> {
     }
   }
 
+  Future<void> forgetCustom() async {
+    if (state.busy) return;
+    await account.forgetCustom();
+    _show('Custom credentials removed.');
+  }
+
   Future<void> signOut() async {
     if (state.busy) return;
     await account.signOut();
     _show('Signed out. Your playlists and sync progress are kept.');
   }
 
-  Future<void> sync() async {
+  /// With [upload] false, only copies from YouTube and removes nothing.
+  Future<void> sync({bool upload = true}) async {
     if (state.busy || !account.signedIn) return;
     _done = 0;
     _total = 0;
-    _show('Syncing…', busy: true);
+    _show(upload ? 'Syncing…' : 'Importing…', busy: true);
     String message;
     try {
-      await _run();
+      await _run(upload);
       _saved.remove('paused');
-      message = 'Synced. $_done changes uploaded.';
+      message = upload ? 'Synced. $_done changes uploaded.' : 'Imported from YouTube.';
     } on QuotaReached {
       _saved['paused'] = _quotaDay();
+      _saved['pausedUpload'] = upload;
       message = 'Paused for quota: $_done of at least $_total uploads done. '
           'It resumes after midnight Pacific time while Harmonia is open, '
           'or the next time you open it.';
@@ -122,6 +141,8 @@ class YoutubeSync extends StateNotifier<SyncStatus> {
     } catch (e) {
       message = 'Sync stopped. ${e is DioException ? 'Check your connection.' : e}';
     }
+    await _persist();
+    message = '$message About ${_saved['units']} quota units used by this copy today.';
     _saved['message'] = message;
     await _persist();
     _show(message);
@@ -130,7 +151,7 @@ class YoutubeSync extends StateNotifier<SyncStatus> {
   LibraryController get _library => _ref.read(libraryProvider.notifier);
   Map<String, dynamic> get _links => _saved['links'] as Map<String, dynamic>;
 
-  Future<void> _run() async {
+  Future<void> _run(bool upload) async {
     final remote = await account.list('playlists', {'part': 'snippet', 'mine': 'true'});
     final byId = {for (final p in remote) '${p['id']}': p['snippet'] as Map};
 
@@ -151,7 +172,7 @@ class YoutubeSync extends StateNotifier<SyncStatus> {
 
     // Count uploads first, for the progress message.
     for (final p in _ref.read(libraryProvider).playlists) {
-      if (p.id == likedId) continue;
+      if (!upload || p.id == likedId) continue;
       final base = ((_links[p.id]?['base'] ?? []) as List).toSet();
       _total += p.tracks.where((t) => !base.contains(t.videoId)).length +
           (_links[p.id] == null ? 1 : 0);
@@ -160,6 +181,7 @@ class YoutubeSync extends StateNotifier<SyncStatus> {
     for (final p in [..._ref.read(libraryProvider).playlists]) {
       if (p.id == likedId) continue;
       if (_links[p.id] == null) {
+        if (!upload) continue;
         final made = await account.call('POST', 'playlists', {
           'part': 'snippet,status'
         }, {
@@ -172,12 +194,12 @@ class YoutubeSync extends StateNotifier<SyncStatus> {
         await _persist();
       }
       // A playlist deleted on YouTube is kept here and left alone.
-      if (byId.containsKey(_links[p.id]['remote'])) await _merge(p.id);
+      if (byId.containsKey(_links[p.id]['remote'])) await _merge(p.id, upload);
     }
     await _importLikes();
   }
 
-  Future<void> _merge(String localId) async {
+  Future<void> _merge(String localId, bool upload) async {
     final link = _links[localId] as Map;
     final playlist = '${link['remote']}';
     final items = await account.list(
@@ -209,12 +231,17 @@ class YoutubeSync extends StateNotifier<SyncStatus> {
       for (final t in fresh) {
         next = next.add(localId, t);
       }
-      for (final id in plan.deleteLocal) {
+      for (final id in upload ? plan.deleteLocal : const <String>{}) {
         next = next.remove(localId, id);
       }
       return next;
     });
-    final base = {...plan.inStep, for (final t in fresh) t.videoId};
+    // An import keeps the old record, so a later sync still sees pending removals.
+    final base = <String>{
+      if (!upload) ...(link['base'] as List).map((e) => '$e'),
+      ...plan.inStep,
+      for (final t in fresh) t.videoId
+    };
     Future<void> record() async {
       link['base'] = base.toList();
       link['skipped'] = skipped.toList();
@@ -222,6 +249,7 @@ class YoutubeSync extends StateNotifier<SyncStatus> {
     }
 
     await record();
+    if (!upload) return;
     for (final id in plan.deleteRemote) {
       for (final item in remote[id]!) {
         await account.call('DELETE', 'playlistItems', {'id': item});

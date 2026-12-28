@@ -13,6 +13,15 @@ import 'dpapi.dart';
 const _key = 'yt_account';
 const _scope = 'https://www.googleapis.com/auth/youtube';
 
+// Filled in by --dart-define at build time. Empty in a plain local build.
+// A desktop app cannot keep these secret; PKCE protects the sign-in itself.
+const _builtInId = String.fromEnvironment('YOUTUBE_CLIENT_ID');
+const _builtInSecret = String.fromEnvironment('YOUTUBE_CLIENT_SECRET');
+
+/// Whether a Client ID and Secret are worth sending to Google.
+bool validClient(String id, String secret) =>
+    id.trim().endsWith('.apps.googleusercontent.com') && secret.trim().isNotEmpty;
+
 class SignInNeeded implements Exception {}
 
 class QuotaReached implements Exception {}
@@ -33,7 +42,12 @@ class YoutubeAccount {
       validateStatus: (_) => true));
   Map<String, String> data = {};
 
-  bool get hasClient => (data['id'] ?? '').isNotEmpty;
+  bool get hasBuiltIn => validClient(_builtInId, _builtInSecret);
+  bool get hasCustom => validClient(data['id'] ?? '', data['secret'] ?? '');
+  bool get _usesBuiltIn => data['builtin'] == 'yes';
+
+  /// Quota units used since the sync last recorded them.
+  int spent = 0;
   bool get signedIn => (data['refresh'] ?? '').isNotEmpty;
 
   Future<void> load() async {
@@ -53,7 +67,14 @@ class YoutubeAccount {
     return base64UrlEncode(List.generate(48, (_) => random.nextInt(256))).replaceAll('=', '');
   }
 
-  Future<void> signIn(String clientId, String secret) async {
+  /// With no arguments: saved custom credentials if any, otherwise the built-in ones.
+  Future<void> signIn({String? customId, String? customSecret}) async {
+    final custom = customId != null || hasCustom;
+    final clientId = (customId ?? (custom ? data['id']! : _builtInId)).trim();
+    final secret = (customSecret ?? (custom ? data['secret'] ?? '' : _builtInSecret)).trim();
+    if (!validClient(clientId, secret)) {
+      throw StateError('Enter a Client ID ending in .apps.googleusercontent.com and its Secret.');
+    }
     final verifier = _random(), state = _random();
     final challenge =
         base64UrlEncode(sha256.convert(ascii.encode(verifier)).bytes).replaceAll('=', '');
@@ -100,7 +121,12 @@ class YoutubeAccount {
     if (!'${token['scope']}'.split(' ').contains(_scope) || token['refresh_token'] == null) {
       throw StateError('YouTube access was not granted. Sign in again and allow it.');
     }
-    data = {'id': clientId, 'secret': secret, 'refresh': '${token['refresh_token']}'};
+    data = {
+      'refresh': '${token['refresh_token']}',
+      if (custom) 'id': clientId,
+      if (custom) 'secret': secret,
+      if (!custom) 'builtin': 'yes',
+    };
     _keep(token);
     final me = await _dio.get<dynamic>('https://openidconnect.googleapis.com/v1/userinfo',
         options: Options(headers: {'Authorization': 'Bearer ${data['access']}'}));
@@ -117,7 +143,7 @@ class YoutubeAccount {
         data: form, options: Options(contentType: Headers.formUrlEncodedContentType));
     final body = r.data is Map ? r.data as Map : const {};
     if (r.statusCode == 200) return body;
-    // Testing-mode consent screens expire refresh tokens after seven days.
+    // The refresh token was revoked or has expired.
     if (body['error'] == 'invalid_grant') throw SignInNeeded();
     throw ApiError(r.statusCode ?? 0, '${body['error_description'] ?? body['error']}');
   }
@@ -133,10 +159,14 @@ class YoutubeAccount {
     if (!signedIn) throw SignInNeeded();
     final expires = DateTime.tryParse(data['expires'] ?? '');
     if (expires != null && DateTime.now().isBefore(expires)) return data['access']!;
+    // Refresh with the same client that signed in.
+    final clientId = _usesBuiltIn ? _builtInId : data['id'] ?? '';
+    final secret = _usesBuiltIn ? _builtInSecret : data['secret'] ?? '';
     try {
+      if (!validClient(clientId, secret)) throw SignInNeeded();
       _keep(await _token({
-        'client_id': data['id']!,
-        'client_secret': data['secret']!,
+        'client_id': clientId,
+        'client_secret': secret,
         'refresh_token': data['refresh']!,
         'grant_type': 'refresh_token',
       }));
@@ -144,17 +174,26 @@ class YoutubeAccount {
       data.remove('refresh');
       await _save();
       rethrow;
+    } on ApiError catch (e) {
+      // 401: the client no longer exists or its secret changed.
+      if (e.status != 401) rethrow;
+      data.remove('refresh');
+      await _save();
+      throw SignInNeeded();
     }
     await _save();
     return data['access']!;
   }
 
   Future<Map> call(String method, String path, Map<String, String> query, [Object? body]) async {
+    final token = await _access();
+    // Google's published costs: 1 unit to read, 50 to change something.
+    spent += method == 'GET' ? 1 : 50;
     final r = await _dio.request<dynamic>('https://www.googleapis.com/youtube/v3/$path',
         queryParameters: query,
         data: body,
         options: Options(
-            method: method, headers: {'Authorization': 'Bearer ${await _access()}'}));
+            method: method, headers: {'Authorization': 'Bearer $token'}));
     final status = r.statusCode ?? 0;
     final answer = r.data is Map ? r.data as Map : const {};
     if (status >= 200 && status < 300) return answer;
@@ -186,10 +225,16 @@ class YoutubeAccount {
     return items;
   }
 
-  /// Removes the tokens. The Client ID and Secret stay for the next sign-in.
+  /// Forgets saved custom credentials and any sign-in made with them.
+  Future<void> forgetCustom() async {
+    data = {};
+    await _save();
+  }
+
+  /// Removes the tokens. Custom credentials stay for the next sign-in.
   Future<void> signOut() async {
     final token = data['refresh'];
-    data = {'id': data['id'] ?? '', 'secret': data['secret'] ?? ''};
+    data = hasCustom ? {'id': data['id']!, 'secret': data['secret']!} : {};
     await _save();
     if (token == null) return;
     try {
