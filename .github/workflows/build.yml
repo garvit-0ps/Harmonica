@@ -64,7 +64,14 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos lib test
       - run: flutter test
-      - run: flutter build windows --release
+      - name: Build Windows release
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+        run: >
+          flutter build windows --release
+          --dart-define=YOUTUBE_CLIENT_ID="$env:YOUTUBE_CLIENT_ID"
+          --dart-define=YOUTUBE_CLIENT_SECRET="$env:YOUTUBE_CLIENT_SECRET"
       - name: Collect the app and its runtime files
         run: |
           $ErrorActionPreference = 'Stop'
