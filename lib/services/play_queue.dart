@@ -24,6 +24,15 @@ class PlayQueue {
     _length += count;
   }
 
+  /// Forgets the track at [position], which must not be the current one.
+  void removeAt(int position) {
+    if (position == index || position < 0 || position >= _length) return;
+    int moved(int i) => i > position ? i - 1 : i;
+    _order = [for (final i in _order) if (i != position) moved(i)];
+    index = moved(index);
+    _length--;
+  }
+
   /// Positions still to be played, in playing order.
   List<int> get upcoming => _length == 0 ? [] : _order.sublist(_order.indexOf(index) + 1);
 

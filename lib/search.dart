@@ -58,15 +58,18 @@ final suggestionClientProvider = Provider((ref) {
 });
 
 class SearchBox extends ConsumerStatefulWidget {
-  const SearchBox({super.key, required this.onSearch});
+  const SearchBox({super.key, required this.onSearch, this.focusNode});
   final ValueChanged<String> onSearch;
+
+  /// Lets the sidebar put the cursor in the box.
+  final FocusNode? focusNode;
   @override
   ConsumerState<SearchBox> createState() => _SearchBoxState();
 }
 
 class _SearchBoxState extends ConsumerState<SearchBox> {
   final text = TextEditingController();
-  final focus = FocusNode();
+  late final FocusNode focus = widget.focusNode ?? FocusNode();
   final link = LayerLink();
   final overlay = OverlayPortalController();
   final highlightKey = GlobalKey();
@@ -93,7 +96,7 @@ class _SearchBoxState extends ConsumerState<SearchBox> {
     debounce?.cancel();
     request++;
     text.dispose();
-    focus.dispose();
+    if (widget.focusNode == null) focus.dispose();
     super.dispose();
   }
 

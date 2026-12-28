@@ -146,7 +146,8 @@ final settingsProvider =
 
 /// Frosted surface, or a solid one when Liquid Glass is off.
 class GlassSurface extends ConsumerWidget {
-  const GlassSurface({super.key, required this.child, this.popup = false});
+  const GlassSurface({super.key, required this.child, this.popup = false, this.corner = 20});
+  final double corner;
   final Widget child;
   final bool popup;
 
@@ -154,7 +155,7 @@ class GlassSurface extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
     final scheme = Theme.of(context).colorScheme;
-    final radius = BorderRadius.circular(20);
+    final radius = BorderRadius.circular(corner);
     final base = settings.tinted
         ? Color.alphaBlend(scheme.primary.withValues(alpha: 0.18), scheme.surfaceContainerHigh)
         : scheme.surfaceContainerHigh;

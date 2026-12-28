@@ -1,12 +1,16 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'lrc.dart';
 import 'metadata.dart';
 import 'youtube_service.dart';
 
 class Lyrics {
-  const Lyrics(this.text, this.match);
+  const Lyrics(this.text, this.match, [this.lines = const []]);
   final String text, match;
+
+  /// Empty when only plain text is available.
+  final List<LyricLine> lines;
 }
 
 final lyricsProvider = Provider((ref) {
@@ -14,6 +18,10 @@ final lyricsProvider = Provider((ref) {
   ref.onDispose(service.close);
   return service;
 });
+
+/// Null means there are no lyrics for this song.
+final trackLyricsProvider = FutureProvider.autoDispose
+    .family<Lyrics?, Track>((ref, track) => ref.watch(lyricsProvider).find(track));
 
 class LyricsService {
   final Dio _dio = Dio(BaseOptions(
@@ -38,24 +46,32 @@ class LyricsService {
     return found;
   }
 
+  /// Prefers synced lyrics whose length is closest to the song's.
   Future<Lyrics?> _search(Map<String, String> query, Duration? length) async {
     final response = await _dio.get<List<dynamic>>('/search', queryParameters: query);
+    Lyrics? synced, plain;
+    num closest = double.infinity;
     for (final item in (response.data ?? []).whereType<Map>()) {
       final seconds = item['duration'];
       if (length != null && (seconds is! num || (seconds - length.inSeconds).abs() > 12)) {
         continue;
       }
-      final plain = item['plainLyrics'];
-      final synced = item['syncedLyrics'];
-      String text = plain is String ? plain : '';
-      if (text.trim().isEmpty && synced is String) {
-        text = synced.replaceAll(RegExp(r'^\[[^\]]*\] ?', multiLine: true), '');
+      final match = '${item['trackName']} • ${item['artistName']}';
+      final timed = item['syncedLyrics'];
+      final lines = timed is String ? parseLrc(timed) : const <LyricLine>[];
+      final gap = length != null && seconds is num ? (seconds - length.inSeconds).abs() : 0;
+      if (lines.any((l) => l.text.isNotEmpty)) {
+        if (gap < closest) {
+          closest = gap;
+          synced = Lyrics(lines.map((l) => l.text).join('\n'), match, lines);
+        }
+        continue;
       }
+      var text = item['plainLyrics'] is String ? item['plainLyrics'] as String : '';
       if (item['instrumental'] == true) text = 'This track is marked as instrumental.';
-      if (text.trim().isEmpty) continue;
-      return Lyrics(text.trim(), '${item['trackName']} • ${item['artistName']}');
+      if (text.trim().isNotEmpty) plain ??= Lyrics(text.trim(), match);
     }
-    return null;
+    return synced ?? plain;
   }
 
   void close() => _dio.close(force: true);

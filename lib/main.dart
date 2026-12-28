@@ -1,19 +1,28 @@
+import 'dart:async';
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
-import 'package:url_launcher/url_launcher.dart';
 
+import 'dock.dart';
+import 'home_page.dart';
+import 'now_playing.dart';
+import 'playlist_page.dart';
 import 'popups.dart';
 import 'search.dart';
 import 'services/crossfade.dart';
+import 'services/library_store.dart';
 import 'services/play_queue.dart';
 import 'services/recommendations.dart';
 import 'services/youtube_service.dart';
 import 'settings.dart';
+import 'sidebar.dart';
 import 'startup.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 final youtubeProvider = Provider((ref) {
   final service = YoutubeService();
@@ -39,10 +48,12 @@ Future<void> main() async {
   final theme = await loadTheme(lightLogo: logo == Logo.light);
   final history = await loadHistory();
   final settings = await loadSettings();
+  final library = await loadLibrary();
   runApp(ProviderScope(overrides: [
     themeProvider.overrideWith((ref) => theme),
     historyProvider.overrideWith((ref) => SearchHistory(history)),
     settingsProvider.overrideWith((ref) => SettingsController(settings)),
+    libraryProvider.overrideWith((ref) => LibraryController(library)),
     logoProvider.overrideWith((ref) {
       final choice = ref.watch(settingsProvider.select((s) => s.logo));
       final light = choice == 'auto' ? ref.watch(themeProvider).light : choice == 'light';
@@ -67,8 +78,6 @@ class HarmoniaApp extends ConsumerWidget {
   }
 }
 
-enum Panel { settings, queue, lyrics }
-
 class Home extends ConsumerStatefulWidget {
   const Home({super.key});
   @override
@@ -78,16 +87,20 @@ class Home extends ConsumerStatefulWidget {
 class _HomeState extends ConsumerState<Home> {
   final queue = PlayQueue();
   final panelFocus = FocusNode();
-  Panel? panel;
+  final searchFocus = FocusNode();
+  final nowFocus = FocusNode();
+  Destination page = (kind: PageKind.home, id: null);
+  bool settingsOpen = false, nowOpen = false, counted = false;
+  NowView nowView = NowView.art;
+  Timer? playCounter;
   List<Track> results = [];
   List<Track> tracks = [];
-  String message = 'Search YouTube to begin.';
+  String message = 'Type in the search bar above.';
   String lastQuery = '';
   bool searching = false, resolving = false, ready = false, retried = false;
   bool failed = false, recommending = false;
   int searchRequest = 0, playRequest = 0, queueVersion = 0;
   DateTime? lastRecommendation;
-  double lastVolume = 1;
   late final Crossfader fader;
 
   /// The player in charge. It changes after each crossfade.
@@ -111,24 +124,137 @@ class _HomeState extends ConsumerState<Home> {
         if (identical(deck, player) && state == ProcessingState.completed) finished();
       });
     }
+    playCounter = Timer.periodic(const Duration(seconds: 1), (_) => countPlay());
   }
 
   @override
   void dispose() {
     queueVersion++;
+    playCounter?.cancel();
     fader.dispose();
     panelFocus.dispose();
+    searchFocus.dispose();
+    nowFocus.dispose();
     super.dispose();
   }
 
-  void toggle(Panel next) {
-    setState(() => panel = panel == next ? null : next);
+  void focusPanel() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && panel != null) panelFocus.requestFocus();
+      if (!mounted) return;
+      if (settingsOpen) {
+        panelFocus.requestFocus();
+      } else if (nowOpen) {
+        nowFocus.requestFocus();
+      }
     });
   }
 
-  void closePanel() => setState(() => panel = null);
+  void toggleSettings() {
+    setState(() => settingsOpen = !settingsOpen);
+    focusPanel();
+  }
+
+  void openNow(NowView view) {
+    setState(() {
+      // A second click on the same button closes the panel.
+      nowOpen = !(nowOpen && nowView == view);
+      nowView = view;
+      settingsOpen = false;
+    });
+    focusPanel();
+  }
+
+  void closePanel() => setState(() {
+        if (settingsOpen) {
+          settingsOpen = false;
+        } else {
+          nowOpen = false;
+        }
+      });
+
+  void go(PageKind kind, [String? id]) {
+    setState(() {
+      page = (kind: kind, id: id);
+      settingsOpen = false;
+    });
+    if (kind == PageKind.search) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) searchFocus.requestFocus();
+      });
+    }
+  }
+
+  /// Replaces the queue with [songs] and starts it.
+  void playAll(List<Track> songs, {bool? shuffle}) {
+    if (songs.isEmpty) return;
+    queueVersion++;
+    lastRecommendation = null;
+    if (shuffle != null) queue.shuffle = shuffle;
+    final first = shuffle == true ? Random().nextInt(songs.length) : 0;
+    tracks = List.of(songs);
+    queue.start(tracks.length, first);
+    load(first);
+  }
+
+  /// A single song gets a queue of its own.
+  void playOne(Track track) => playAll([track]);
+
+  void removeFromQueue(int i) {
+    if (i == queue.index || i >= tracks.length) return;
+    setState(() {
+      tracks = [...tracks]..removeAt(i);
+      queue.removeAt(i);
+    });
+  }
+
+  /// Keeps only the current song.
+  void clearQueue() {
+    if (tracks.isEmpty) return;
+    queueVersion++;
+    setState(() {
+      tracks = [tracks[queue.index]];
+      queue.start(1, 0);
+    });
+  }
+
+  /// Stops playback and hides the dock.
+  void stopAll() {
+    fader.reset();
+    playRequest++;
+    queueVersion++;
+    player.stop();
+    setState(() {
+      tracks = [];
+      queue.start(0, -1);
+      ready = false;
+      resolving = false;
+      nowOpen = false;
+    });
+  }
+
+  /// A play counts after 30 seconds, or half of a short song.
+  void countPlay() {
+    if (!ready || counted || tracks.isEmpty || !player.playing) return;
+    final total = player.duration;
+    final needed = total != null && total < const Duration(minutes: 1)
+        ? total ~/ 2
+        : const Duration(seconds: 30);
+    if (player.position < needed) return;
+    counted = true;
+    ref.read(libraryProvider.notifier).countPlay(tracks[queue.index]);
+  }
+
+  void seek(Duration to) {
+    fader.interrupt();
+    player.seek(to);
+  }
+
+  void toggleShuffle() => setState(queue.toggleShuffle);
+
+  void cycleRepeat() {
+    setState(queue.cycleRepeat);
+    extendQueue();
+  }
 
   /// Appends similar songs when the queue is nearly finished.
   Future<void> extendQueue() async {
@@ -180,7 +306,9 @@ class _HomeState extends ConsumerState<Home> {
       ready = true;
       resolving = false;
       retried = false;
+      counted = false;
     });
+    ref.read(libraryProvider.notifier).heard(tracks[i]);
     extendQueue();
   }
 
@@ -198,7 +326,8 @@ class _HomeState extends ConsumerState<Home> {
     setState(() {
       searching = true;
       failed = false;
-      panel = null;
+      settingsOpen = false;
+      page = (kind: PageKind.search, id: null);
       message = '';
       results = [];
     });
@@ -226,17 +355,19 @@ class _HomeState extends ConsumerState<Home> {
     if (i == null || !mounted) return;
     fader.reset();
     final mine = ++playRequest;
+    final videoId = tracks[i].videoId;
     bool stale() => !mounted || mine != playRequest;
     setState(() {
       queue.index = i;
       ready = false;
       resolving = true;
       retried = retry;
+      if (!retry) counted = false;
     });
     try {
       await player.stop();
       if (stale()) return;
-      final stream = await ref.read(youtubeProvider).audioUrl(tracks[i].videoId);
+      final stream = await ref.read(youtubeProvider).audioUrl(videoId);
       if (stale()) return;
       await player
           .setAudioSource(AudioSource.uri(stream.url, headers: stream.headers),
@@ -248,13 +379,14 @@ class _HomeState extends ConsumerState<Home> {
         resolving = false;
       });
       player.play();
+      if (!retry) ref.read(libraryProvider.notifier).heard(tracks[queue.index]);
       extendQueue();
     } catch (e) {
       debugPrint(describeError(e));
       if (stale()) return;
       // The URL resolved but would not open: extract a fresh one once.
       if (!retry && e is! ExtractionException) {
-        await load(i, at: at, retry: true);
+        await load(queue.index, at: at, retry: true);
         return;
       }
       setState(() => resolving = false);
@@ -303,12 +435,17 @@ class _HomeState extends ConsumerState<Home> {
       lastRecommendation = null;
       if (on) extendQueue();
     });
+    final track = tracks.isEmpty ? null : tracks[queue.index];
     return Scaffold(
       body: CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): closePanel},
         child: LayoutBuilder(builder: (_, box) {
-          final wide = box.maxWidth >= 900;
-          final dock = wide ? 124.0 : 176.0;
+          final rail = box.maxWidth < 1000;
+          // Small windows show the panel over the page instead of beside it.
+          final beside = box.maxWidth >= 1100;
+          final showNow = nowOpen && track != null;
+          final bottom = track == null ? 16.0 : dockHeight + 32;
+          final panelWidth = box.maxWidth < 356 ? box.maxWidth - 16 : 340.0;
           return Column(children: [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -319,47 +456,78 @@ class _HomeState extends ConsumerState<Home> {
                     child: Center(
                         child: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 640),
-                            child: SearchBox(onSearch: search)))),
+                            child: SearchBox(onSearch: search, focusNode: searchFocus)))),
                 const SizedBox(width: 8),
                 const ThemeButton(),
                 IconButton(
                     tooltip: 'Settings',
-                    isSelected: panel == Panel.settings,
+                    isSelected: settingsOpen,
                     icon: const Icon(Icons.settings_outlined),
-                    onPressed: () => toggle(Panel.settings)),
+                    onPressed: toggleSettings),
               ]),
             ),
             const Divider(),
-            // Results run behind the dock, so the glass has something to blur.
             Expanded(
                 child: Stack(children: [
-              Positioned.fill(child: resultsPanel(dock)),
-              if (panel != null)
+              Positioned.fill(
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Sidebar(current: page, onGo: go, rail: rail),
+                const VerticalDivider(width: 1),
+                // Pages run behind the dock, so the glass has something to blur.
+                Expanded(
+                    child: Stack(children: [
+                  Positioned.fill(child: pageView(bottom)),
+                  if (track != null)
+                    Positioned(
+                        left: 12,
+                        right: 12,
+                        bottom: 12,
+                        height: dockHeight,
+                        child: Center(
+                            child: ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 780),
+                                child: SizedBox.expand(child: dock(track))))),
+                ])),
+                if (showNow && beside)
+                  Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: SizedBox(width: 340, child: nowPanel(track))),
+              ])),
+              if (showNow && !beside)
+                Positioned(
+                    top: 8,
+                    right: 8,
+                    bottom: bottom,
+                    width: panelWidth,
+                    child: nowPanel(track)),
+              if (settingsOpen)
                 Positioned.fill(
-                    bottom: dock,
                     child: GestureDetector(
-                        behavior: HitTestBehavior.opaque, onTap: closePanel)),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => setState(() => settingsOpen = false))),
               Positioned(
                   top: 8,
                   right: 8,
-                  bottom: dock,
+                  bottom: 8,
                   width: box.maxWidth < 376 ? box.maxWidth - 16 : 360,
-                  child: Focus(
-                    focusNode: panelFocus,
+                  // Lets clicks through while the settings are closed.
+                  child: IgnorePointer(
+                    ignoring: !settingsOpen,
                     child: AnimatedSwitcher(
                         duration: const Duration(milliseconds: 200),
                         transitionBuilder: (child, animation) => SlideTransition(
                             position: Tween(begin: const Offset(0.15, 0), end: Offset.zero)
                                 .animate(animation),
                             child: FadeTransition(opacity: animation, child: child)),
-                        child: panelView()),
+                        child: settingsOpen
+                            ? SizedBox.expand(
+                                key: const ValueKey('settings'),
+                                child: Focus(
+                                    focusNode: panelFocus,
+                                    child: const GlassSurface(
+                                        popup: true, child: SettingsView())))
+                            : const SizedBox.shrink()),
                   )),
-              Positioned(
-                  left: 8,
-                  right: 8,
-                  bottom: 8,
-                  height: dock - 8,
-                  child: playerDock(wide)),
             ])),
           ]);
         }),
@@ -367,20 +535,54 @@ class _HomeState extends ConsumerState<Home> {
     );
   }
 
-  Widget panelView() {
-    final Widget? content = switch (panel) {
-      null => null,
-      Panel.settings => const SettingsView(),
-      Panel.queue => QueueView(tracks: tracks, queue: queue, onSelect: load),
-      Panel.lyrics => tracks.isEmpty
-          ? null
-          : LyricsView(
-              key: ValueKey(tracks[queue.index].videoId),
-              track: tracks[queue.index],
-              onClose: closePanel),
+  Widget dock(Track track) => PlayerDock(
+      track: track,
+      queue: queue,
+      fader: fader,
+      ready: ready,
+      resolving: resolving,
+      onShuffle: toggleShuffle,
+      onPrevious: queue.previous == null ? null : () => load(queue.previous),
+      onPlay: togglePlay,
+      onNext: queue.next == null ? null : () => load(queue.next),
+      onRepeat: cycleRepeat,
+      onSeek: seek,
+      onOpen: () => openNow(NowView.art),
+      onQueue: () => openNow(NowView.queue),
+      onClose: stopAll);
+
+  Widget nowPanel(Track track) => Focus(
+      focusNode: nowFocus,
+      child: NowPlayingPanel(
+      track: track,
+      player: player,
+      view: nowView,
+      queueView: QueueView(
+          tracks: tracks,
+          queue: queue,
+          onSelect: load,
+          onRemove: removeFromQueue,
+          onClear: clearQueue),
+      onView: (view) => setState(() => nowView = view),
+      onCollapse: () => setState(() => nowOpen = false),
+      onSeek: seek));
+
+  Widget pageView(double bottom) {
+    final playing = tracks.isEmpty ? null : tracks[queue.index].videoId;
+    return switch (page.kind) {
+      PageKind.home => HomePage(
+          onPlay: playOne, onGo: go, onSearch: () => go(PageKind.search), bottom: bottom),
+      PageKind.search => resultsPanel(bottom),
+      PageKind.playlists => PlaylistsPage(onGo: go, bottom: bottom),
+      PageKind.collection => CollectionPage(
+          key: ValueKey(page.id),
+          id: page.id!,
+          onPlayOne: playOne,
+          onPlayAll: (songs, {required shuffle}) => playAll(songs, shuffle: shuffle),
+          onGo: go,
+          playingId: playing,
+          bottom: bottom),
     };
-    if (content == null) return const SizedBox.shrink();
-    return SizedBox.expand(key: ValueKey(panel), child: GlassSurface(popup: true, child: content));
   }
 
   Widget thumbnail(String url, double width) => ClipRRect(
@@ -431,155 +633,14 @@ class _HomeState extends ConsumerState<Home> {
                     style: const TextStyle(fontWeight: FontWeight.w600)),
                 subtitle:
                     Text('${t.channel}$length', maxLines: 1, overflow: TextOverflow.ellipsis),
-                onTap: () {
-                  queueVersion++;
-                  lastRecommendation = null;
-                  tracks = [t];
-                  queue.start(1, 0);
-                  load(0);
-                },
+                onTap: () => playOne(t),
                 trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                   if (active) Icon(Icons.graphic_eq, color: scheme.primary),
-                  IconButton(
-                      tooltip: 'Open on YouTube',
-                      icon: const Icon(Icons.open_in_new, size: 18),
-                      onPressed: () async {
-                        if (!await launchUrl(Uri.parse(t.page))) say('Could not open ${t.page}');
-                      }),
+                  TrackMenu(t),
                 ]),
               ),
             ),
           );
         });
   }
-
-  Widget playerDock(bool wide) {
-    final track = tracks.isEmpty ? null : tracks[queue.index];
-    final info = Row(children: [
-      track == null ? const Icon(Icons.music_note, size: 36) : thumbnail(track.thumbnail, 72),
-      const SizedBox(width: 12),
-      Expanded(
-          child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-            Text(track?.title ?? 'Nothing playing',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w600)),
-            if (track != null)
-              Text(track.channel, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ])),
-    ]);
-    final volume = ValueListenableBuilder<double>(
-        valueListenable: fader.volume,
-        builder: (_, value, __) => Row(children: [
-              IconButton(
-                  tooltip: value == 0 ? 'Unmute' : 'Mute',
-                  icon: Icon(value == 0 ? Icons.volume_off : Icons.volume_up),
-                  onPressed: () {
-                    if (value > 0) {
-                      lastVolume = value;
-                      fader.setVolume(0);
-                    } else {
-                      fader.setVolume(lastVolume);
-                    }
-                  }),
-              Expanded(child: Slider(value: value, onChanged: fader.setVolume)),
-            ]));
-    return GlassSurface(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        child: wide
-            ? Row(children: [
-                Expanded(flex: 3, child: info),
-                const SizedBox(width: 16),
-                Expanded(flex: 5, child: controls()),
-                const SizedBox(width: 16),
-                SizedBox(width: 190, child: volume),
-              ])
-            : Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                Row(children: [Expanded(child: info), SizedBox(width: 180, child: volume)]),
-                controls(),
-              ]),
-      ),
-    );
-  }
-
-  Widget controls() => StreamBuilder<Duration>(
-      stream: player.positionStream,
-      builder: (_, __) => StreamBuilder<PlayerState>(
-          stream: player.playerStateStream,
-          builder: (_, ___) {
-            final total = ready
-                ? player.duration ?? tracks[queue.index].duration ?? Duration.zero
-                : Duration.zero;
-            final position = player.position > total ? total : player.position;
-            final state = player.processingState;
-            final busy = resolving || (ready && state == ProcessingState.buffering);
-            final playing = ready && player.playing && state != ProcessingState.completed;
-            return Column(mainAxisSize: MainAxisSize.min, children: [
-              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                IconButton(
-                    tooltip: 'Shuffle',
-                    isSelected: queue.shuffle,
-                    icon: const Icon(Icons.shuffle),
-                    selectedIcon: const Icon(Icons.shuffle_on_outlined),
-                    onPressed: () => setState(queue.toggleShuffle)),
-                IconButton(
-                    tooltip: 'Previous',
-                    icon: const Icon(Icons.skip_previous),
-                    onPressed: queue.previous == null ? null : () => load(queue.previous)),
-                SizedBox(
-                    width: 48,
-                    height: 48,
-                    child: busy
-                        ? const Padding(
-                            padding: EdgeInsets.all(10), child: CircularProgressIndicator())
-                        : IconButton.filled(
-                            tooltip: 'Play or pause',
-                            icon: Icon(playing ? Icons.pause : Icons.play_arrow),
-                            onPressed: tracks.isEmpty ? null : togglePlay)),
-                IconButton(
-                    tooltip: 'Next',
-                    icon: const Icon(Icons.skip_next),
-                    onPressed: queue.next == null ? null : () => load(queue.next)),
-                IconButton(
-                    tooltip: 'Repeat: ${queue.repeat.name}',
-                    isSelected: queue.repeat != Repeat.off,
-                    icon: const Icon(Icons.repeat),
-                    selectedIcon: Icon(queue.repeat == Repeat.one
-                        ? Icons.repeat_one_on_outlined
-                        : Icons.repeat_on_outlined),
-                    onPressed: () {
-                      setState(queue.cycleRepeat);
-                      extendQueue();
-                    }),
-                IconButton(
-                    tooltip: 'Lyrics',
-                    isSelected: panel == Panel.lyrics,
-                    icon: const Icon(Icons.lyrics_outlined),
-                    onPressed: tracks.isEmpty ? null : () => toggle(Panel.lyrics)),
-                IconButton(
-                    tooltip: 'Up Next',
-                    isSelected: panel == Panel.queue,
-                    icon: const Icon(Icons.queue_music),
-                    onPressed: () => toggle(Panel.queue)),
-              ]),
-              Row(children: [
-                Text(formatTime(position)),
-                Expanded(
-                    child: Slider(
-                        max: total.inMilliseconds.toDouble(),
-                        value: position.inMilliseconds.toDouble(),
-                        onChanged: total == Duration.zero
-                            ? null
-                            : (v) {
-                                fader.interrupt();
-                                player.seek(Duration(milliseconds: v.round()));
-                              })),
-                Text(formatTime(total)),
-              ]),
-            ]);
-          }));
 }
