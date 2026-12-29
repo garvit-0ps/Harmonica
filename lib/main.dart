@@ -9,6 +9,7 @@ import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 
 import 'artist_page.dart';
 import 'ambient.dart';
+import 'command_palette.dart';
 import 'dock.dart';
 import 'genre_page.dart';
 import 'home_page.dart';
@@ -24,6 +25,7 @@ import 'services/mix_service.dart';
 import 'services/play_queue.dart';
 import 'services/artists.dart';
 import 'services/recommendations.dart';
+import 'services/sleep_timer.dart';
 import 'services/smart_search.dart';
 import 'services/stream_resolver.dart';
 import 'services/window.dart';
@@ -120,6 +122,7 @@ class _HomeState extends ConsumerState<Home> {
   bool mini = false;
   final window = MiniWindow();
   late final Crossfader fader;
+  late final SleepTimer sleep;
   late final StreamResolver resolver;
 
   /// The stream now playing, and whether its URL had been used before.
@@ -143,6 +146,8 @@ class _HomeState extends ConsumerState<Home> {
         resolver: resolver,
         upNext: upNext,
         onSwap: swapped);
+    sleep = SleepTimer(
+        trackLeft: trackLeft, onGain: fader.setGain, onExpire: pauseForSleep);
     for (final deck in decks) {
       deck.playbackEventStream.listen((_) {}, onError: (Object e, StackTrace s) {
         debugPrint(describeError(e));
@@ -168,6 +173,7 @@ class _HomeState extends ConsumerState<Home> {
     queueVersion++;
     FocusManager.instance.removeEarlyKeyEventHandler(onKey);
     playCounter?.cancel();
+    sleep.dispose();
     fader.dispose();
     panelFocus.dispose();
     searchFocus.dispose();
@@ -256,6 +262,7 @@ class _HomeState extends ConsumerState<Home> {
 
   /// Stops playback and hides the dock.
   void stopAll() {
+    sleep.cancel();
     fader.reset();
     playRequest++;
     queueVersion++;
@@ -306,11 +313,83 @@ class _HomeState extends ConsumerState<Home> {
     extendQueue();
   }
 
+  Duration? trackLeft() {
+    final total = player.duration;
+    return ready && total != null ? total - player.position : null;
+  }
+
+  Future<void> pauseForSleep() async {
+    if (resolving) {
+      // Stop a song that is still loading from starting afterwards.
+      playRequest++;
+      setState(() => resolving = false);
+    }
+    fader.interrupt();
+    await player.pause();
+  }
+
+  Future<void> openPalette() async {
+    if (mini) {
+      // The mini player is too small for the overlay.
+      window.restore(View.of(context).devicePixelRatio);
+      setState(() => mini = false);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
+    final playing = tracks.isNotEmpty;
+    await showCommandPalette(context,
+        queued: tracks,
+        onSong: jumpTo,
+        onArtist: openArtist,
+        onGo: go,
+        onSearch: search,
+        sleep: playing ? sleep : null,
+        onClearQueue: playing ? clearQueue : null);
+  }
+
+  /// Jumps within the queue if the song is there, else plays it alone.
+  void jumpTo(Track track) {
+    final i = tracks.indexWhere((t) => t.videoId == track.videoId);
+    if (i < 0) {
+      playOne(track);
+    } else if (i != queue.index || !ready) {
+      load(i);
+    } else if (!player.playing) {
+      togglePlay();
+    }
+  }
+
+  /// Saved songs have no channel ID, so it is looked up from the video.
+  Future<void> openArtist(Track track) async {
+    final from = page;
+    try {
+      final video = await ref
+          .read(suggestionClientProvider)
+          .videos
+          .get(track.videoId)
+          .timeout(const Duration(seconds: 15));
+      if (!mounted || page != from) return;
+      go(PageKind.artist, '${video.channelId.value}|${track.channel.replaceAll('|', ' ')}|0|');
+    } catch (e) {
+      debugPrint(describeError(e));
+      if (mounted && page == from) search(track.channel);
+    }
+  }
+
   /// Player shortcuts. They stay out of the way of typing and open dialogs.
   KeyEventResult onKey(KeyEvent event) {
-    if (event is KeyUpEvent || !mounted || typingInTextField()) return KeyEventResult.ignored;
+    if (event is KeyUpEvent || !mounted) return KeyEventResult.ignored;
     if (ModalRoute.of(context)?.isCurrent != true) return KeyEventResult.ignored;
     final keyboard = HardwareKeyboard.instance;
+    // Ctrl+K works even while typing. AltGr reports Ctrl+Alt, so Alt is excluded.
+    if (event.logicalKey == LogicalKeyboardKey.keyK &&
+        keyboard.isControlPressed &&
+        !keyboard.isAltPressed &&
+        !keyboard.isShiftPressed) {
+      if (event is KeyDownEvent) openPalette();
+      return KeyEventResult.handled;
+    }
+    if (typingInTextField()) return KeyEventResult.ignored;
     if (keyboard.isControlPressed || keyboard.isAltPressed || keyboard.isMetaPressed) {
       return KeyEventResult.ignored;
     }
@@ -386,7 +465,9 @@ class _HomeState extends ConsumerState<Home> {
         queue.extend(fresh.length);
       });
       // The last song may have ended while we were searching.
-      if (ready && player.processingState == ProcessingState.completed) load(queue.next);
+      if (ready && player.playing && player.processingState == ProcessingState.completed) {
+        load(queue.next);
+      }
     } catch (e) {
       debugPrint('No recommendations: ${e.runtimeType}');
     } finally {
@@ -397,6 +478,7 @@ class _HomeState extends ConsumerState<Home> {
   /// The song to crossfade into, if a crossfade should happen.
   Track? upNext() {
     if (!ref.read(settingsProvider).crossfade || !ready || tracks.isEmpty) return null;
+    if (sleep.endOfTrack) return null;
     if (queue.repeat == Repeat.one) return null;
     final i = queue.next;
     return i == null || i == queue.index ? null : tracks[i];
@@ -544,6 +626,8 @@ class _HomeState extends ConsumerState<Home> {
     final endedEarly = length != null && length - player.position > const Duration(seconds: 15);
     if (endedEarly && !retried) {
       refetch();
+    } else if (sleep.endOfTrack) {
+      sleep.finish();
     } else {
       load(queue.afterEnd);
     }
@@ -685,6 +769,7 @@ class _HomeState extends ConsumerState<Home> {
       track: track,
       queue: queue,
       fader: fader,
+      sleep: sleep,
       ready: ready,
       resolving: resolving,
       onShuffle: toggleShuffle,

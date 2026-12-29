@@ -7,6 +7,7 @@ import 'package:just_audio/just_audio.dart';
 import 'services/crossfade.dart';
 import 'services/library_store.dart';
 import 'services/play_queue.dart';
+import 'services/sleep_timer.dart';
 import 'services/youtube_service.dart';
 import 'settings.dart';
 import 'widgets.dart';
@@ -20,6 +21,7 @@ class PlayerDock extends ConsumerStatefulWidget {
       required this.track,
       required this.queue,
       required this.fader,
+      required this.sleep,
       required this.ready,
       required this.resolving,
       required this.onShuffle,
@@ -35,6 +37,7 @@ class PlayerDock extends ConsumerStatefulWidget {
   final Track track;
   final PlayQueue queue;
   final Crossfader fader;
+  final SleepTimer sleep;
   final bool ready, resolving;
   final VoidCallback onShuffle, onPlay, onRepeat, onOpen, onQueue, onClose, onMini;
   final VoidCallback? onPrevious, onNext;
@@ -86,6 +89,41 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
                 'Volume',
                 value == 0 ? Icons.volume_off : Icons.volume_up,
                 () => menu.isOpen ? menu.close() : menu.open())),
+      );
+
+  /// The sleep timer: a countdown while it runs, with presets and Cancel.
+  Widget sleepControl({required bool full, required bool roomy}) => AnimatedBuilder(
+        animation: widget.sleep,
+        builder: (_, __) {
+          final sleep = widget.sleep;
+          if (!roomy && !sleep.active) return const SizedBox.shrink();
+          return MenuAnchor(
+            menuChildren: [
+              for (final (label, time) in sleepPresets)
+                MenuItemButton(onPressed: () => sleep.start(time), child: Text(label)),
+              if (sleep.active)
+                MenuItemButton(
+                    leadingIcon: const Icon(Icons.close, size: 18),
+                    onPressed: sleep.cancel,
+                    child: const Text('Cancel sleep timer')),
+            ],
+            builder: (_, menu, __) {
+              void toggle() => menu.isOpen ? menu.close() : menu.open();
+              if (!sleep.active || !full) {
+                return button(sleep.active ? 'Sleep: ${sleep.label}' : 'Sleep timer',
+                    Icons.bedtime_outlined, toggle,
+                    on: sleep.active);
+              }
+              return TextButton.icon(
+                  style: TextButton.styleFrom(
+                      foregroundColor: ref.watch(settingsProvider).glass ? Colors.white : null,
+                      padding: const EdgeInsets.symmetric(horizontal: 6)),
+                  icon: const Icon(Icons.bedtime, size: 16),
+                  label: Text(sleep.label, style: const TextStyle(fontSize: 12)),
+                  onPressed: toggle);
+            },
+          );
+        },
       );
 
   /// Play state and the seek line both follow the current player.
@@ -205,6 +243,7 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
                   on: favorite),
               button('Up Next', Icons.queue_music, widget.onQueue),
             ],
+            sleepControl(full: full, roomy: roomy),
             volume(),
             if (!full)
               TrackMenu(widget.track, extra: {

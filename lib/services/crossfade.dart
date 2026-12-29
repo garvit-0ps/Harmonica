@@ -48,6 +48,16 @@ class Crossfader {
   /// The volume the user chose. Fades never change it.
   final volume = ValueNotifier<double>(1);
 
+  /// A temporary fade on top of [volume], used by the sleep timer.
+  double _gain = 1;
+  double get _level => volume.value * _gain;
+
+  void setGain(double value) {
+    if (value == _gain) return;
+    _gain = value;
+    if (_stage != _Stage.fading) _active.setVolume(_level);
+  }
+
   AudioPlayer _active, _spare;
   AudioPlayer get active => _active;
 
@@ -68,7 +78,7 @@ class Crossfader {
     volume.value = value;
     if (value == 0) interrupt();
     // During a fade, the next step picks up the new value.
-    if (_stage != _Stage.fading) _active.setVolume(value);
+    if (_stage != _Stage.fading) _active.setVolume(_level);
   }
 
   double _unmuted = 1;
@@ -89,7 +99,7 @@ class Crossfader {
     if (_stage != _Stage.fading) return;
     _stage = _Stage.ready;
     _clock.stop();
-    _active.setVolume(volume.value);
+    _active.setVolume(_level);
     _spare.setVolume(0);
     _spare.pause();
     _spare.seek(Duration.zero);
@@ -104,7 +114,7 @@ class Crossfader {
     _failedId = null;
     _clock.stop();
     if (old == _Stage.idle) return;
-    if (old == _Stage.fading) _active.setVolume(volume.value);
+    if (old == _Stage.fading) _active.setVolume(_level);
     // A lookup still running is left to finish: it fills the cache.
     _spare.setVolume(0);
     _spare.stop();
@@ -132,7 +142,7 @@ class Crossfader {
     final old = _active;
     _active = _spare;
     _spare = old;
-    _active.setVolume(volume.value);
+    _active.setVolume(_level);
     old.setVolume(0);
     old.stop();
     swapped = _stream;
@@ -242,7 +252,7 @@ class Crossfader {
       return;
     }
     final (out, into) = crossfadeLevels(t);
-    _active.setVolume(out * volume.value);
-    _spare.setVolume(into * volume.value);
+    _active.setVolume(out * _level);
+    _spare.setVolume(into * _level);
   }
 }

@@ -46,6 +46,7 @@ Future<void> showShortcutHelp(BuildContext context) => showDialog<void>(
         ('L', 'Add or remove Favorite'),
         ('M', 'Mute / Unmute'),
         ('N / P', 'Next / Previous'),
+        ('Ctrl + K', 'Command palette'),
         ('?', 'Show this list'),
       ];
       return AlertDialog(
