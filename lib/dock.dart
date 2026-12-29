@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
@@ -45,15 +47,20 @@ class PlayerDock extends ConsumerStatefulWidget {
 class _PlayerDockState extends ConsumerState<PlayerDock> {
   double lastVolume = 1;
 
-  Widget button(String tip, IconData icon, VoidCallback? onPressed, {bool on = false}) =>
-      IconButton(
-          tooltip: tip,
-          isSelected: on,
-          color: on ? Theme.of(context).colorScheme.primary : null,
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints.tightFor(width: 36, height: 36),
-          icon: Icon(icon, size: 20),
-          onPressed: onPressed);
+  Widget button(String tip, IconData icon, VoidCallback? onPressed, {bool on = false}) {
+    final glass = ref.watch(settingsProvider).glass;
+    // On the frosted surface every icon is a crisp white, dimmed a little when unselected.
+    final color =
+        glass ? Colors.white.withValues(alpha: on ? 1 : 0.85) : (on ? Theme.of(context).colorScheme.primary : null);
+    return IconButton(
+        tooltip: tip,
+        isSelected: on,
+        color: color,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+        icon: Icon(icon, size: 20),
+        onPressed: onPressed);
+  }
 
   Widget divider() => Container(
       width: 1,
@@ -157,14 +164,9 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                  Text(widget.track.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                  Marquee(widget.track.title,
                       style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                  Text(widget.track.channel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: muted, fontSize: 12)),
+                  Marquee(widget.track.channel, style: TextStyle(color: muted, fontSize: 12)),
                 ])),
               ]),
             ),
@@ -176,12 +178,15 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
   @override
   Widget build(BuildContext context) {
     final library = ref.watch(libraryProvider);
+    final settings = ref.watch(settingsProvider);
     final favorite = library.isFavorite(widget.track.videoId);
-    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    // On the solid (non-glass) fallback, text stays theme-coloured for contrast.
+    final muted = settings.glass
+        ? Colors.white.withValues(alpha: 0.75)
+        : Theme.of(context).colorScheme.onSurfaceVariant;
     final repeat = widget.queue.repeat;
     void like() => ref.read(libraryProvider.notifier).toggleFavorite(widget.track);
-    return GlassSurface(
-      corner: dockHeight / 2,
+    return DockGlass(
       child: LayoutBuilder(builder: (_, box) {
         // Narrow docks move the less used buttons into the menu.
         final full = box.maxWidth >= 640;
@@ -224,5 +229,107 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
         );
       }),
     );
+  }
+}
+
+/// The dock's own frosted pill: tied to the existing Liquid Glass on/off
+/// and Clear/Tinted settings (there is no separate transparency slider).
+class DockGlass extends ConsumerWidget {
+  const DockGlass({super.key, required this.child});
+  final Widget child;
+  static const corner = dockHeight / 2;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final radius = BorderRadius.circular(corner);
+    if (!settings.glass) {
+      return Material(
+        color: scheme.surfaceContainerHigh,
+        elevation: 3,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(borderRadius: radius, side: BorderSide(color: scheme.outlineVariant)),
+        child: child,
+      );
+    }
+    // Tinted leans on the theme's own dark fill; Clear stays closer to transparent
+    // and blurs a touch more so the controls stay readable over busy artwork.
+    final fillAlpha = settings.tinted ? 0.55 : 0.22;
+    final blurSigma = settings.tinted ? 16.0 : 24.0;
+    return ClipRRect(
+      borderRadius: radius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            color: Colors.black.withValues(alpha: fillAlpha),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.14), width: 1),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Plain ellipsis text, or a slow one-way scroll when it does not fit.
+class Marquee extends StatefulWidget {
+  const Marquee(this.text, {super.key, required this.style});
+  final String text;
+  final TextStyle style;
+  @override
+  State<Marquee> createState() => _MarqueeState();
+}
+
+class _MarqueeState extends State<Marquee> with SingleTickerProviderStateMixin {
+  late final controller = AnimationController(vsync: this, duration: const Duration(seconds: 8))
+    ..repeat();
+
+  @override
+  void didUpdateWidget(Marquee old) {
+    super.didUpdateWidget(old);
+    if (old.text != widget.text) controller.reset();
+  }
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, box) {
+      final painter = TextPainter(
+          text: TextSpan(text: widget.text, style: widget.style),
+          textDirection: TextDirection.ltr,
+          maxLines: 1)
+        ..layout();
+      if (painter.width <= box.maxWidth) {
+        return Text(widget.text, maxLines: 1, overflow: TextOverflow.ellipsis, style: widget.style);
+      }
+      const gap = 48.0;
+      final span = painter.width + gap;
+      return ClipRect(
+        child: SizedBox(
+          height: painter.height,
+          child: AnimatedBuilder(
+            animation: controller,
+            builder: (_, __) {
+              final offset = -controller.value * span;
+              return Stack(children: [
+                for (final shift in [offset, offset + span])
+                  if (shift > -span && shift < box.maxWidth)
+                    Positioned(
+                        left: shift,
+                        child: Text(widget.text, maxLines: 1, softWrap: false, style: widget.style)),
+              ]);
+            },
+          ),
+        ),
+      );
+    });
   }
 }
