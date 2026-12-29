@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
+import '../comments_sheet.dart';
 import 'services/library_store.dart';
+import 'services/output_device.dart';
 import 'services/lrc.dart';
 import 'services/lyrics_service.dart';
 import 'services/youtube_service.dart';
@@ -118,6 +120,26 @@ class NowPlayingPanel extends ConsumerWidget {
                   icon: Icon(favorite ? Icons.favorite : Icons.favorite_border),
                   onPressed: () => ref.read(libraryProvider.notifier).toggleFavorite(track)),
               TrackMenu(track),
+            ]),
+          ),
+        if (view != NowView.queue)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Row(children: [
+              FutureBuilder<String>(
+                future: outputDeviceName(player),
+                builder: (_, snapshot) => Row(children: [
+                  const Icon(Icons.headphones, size: 18),
+                  const SizedBox(width: 6),
+                  Text(snapshot.data ?? 'System default',
+                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                ]),
+              ),
+              const Spacer(),
+              IconButton(
+                  tooltip: 'Comments',
+                  icon: const Icon(Icons.comment_outlined),
+                  onPressed: () => showComments(context, track)),
             ]),
           ),
         Padding(

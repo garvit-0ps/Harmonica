@@ -5,7 +5,7 @@ import 'services/library.dart';
 import 'services/library_store.dart';
 import 'widgets.dart';
 
-enum PageKind { home, search, playlists, collection }
+enum PageKind { home, search, playlists, collection, genre, artist }
 
 /// Where the main area is. [id] is set for a collection.
 typedef Destination = ({PageKind kind, String? id});

@@ -9,7 +9,7 @@ import 'services/youtube_service.dart';
 import 'settings.dart';
 import 'widgets.dart';
 
-const dockHeight = 76.0;
+const dockHeight = 64.0;
 
 /// The floating player pill.
 class PlayerDock extends ConsumerStatefulWidget {
@@ -52,12 +52,12 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
           color: on ? Theme.of(context).colorScheme.primary : null,
           padding: EdgeInsets.zero,
           constraints: const BoxConstraints.tightFor(width: 36, height: 36),
-          icon: Icon(icon, size: 22),
+          icon: Icon(icon, size: 20),
           onPressed: onPressed);
 
   Widget divider() => Container(
       width: 1,
-      height: 32,
+      height: 26,
       margin: const EdgeInsets.symmetric(horizontal: 10),
       color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.18));
 
@@ -187,7 +187,7 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
         final full = box.maxWidth >= 640;
         final roomy = box.maxWidth >= 480;
         return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           child: Row(children: [
             if (full)
               button('Shuffle', Icons.shuffle, widget.onShuffle, on: widget.queue.shuffle),

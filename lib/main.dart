@@ -7,7 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 
+import 'artist_page.dart';
 import 'dock.dart';
+import 'genre_page.dart';
 import 'home_page.dart';
 import 'mini_player.dart';
 import 'now_playing.dart';
@@ -18,6 +20,7 @@ import 'services/crossfade.dart';
 import 'services/library_store.dart';
 import 'services/mix_service.dart';
 import 'services/play_queue.dart';
+import 'services/artists.dart';
 import 'services/recommendations.dart';
 import 'services/smart_search.dart';
 import 'services/window.dart';
@@ -617,6 +620,14 @@ class _HomeState extends ConsumerState<Home> {
           onPlayAll: (songs, {required shuffle}) => playAll(songs, shuffle: shuffle),
           onGo: go,
           playingId: playing,
+          bottom: bottom),
+      PageKind.genre =>
+        GenrePage(key: ValueKey(page.id), id: page.id!, onPlay: playOne, bottom: bottom),
+      PageKind.artist => ArtistPage(
+          key: ValueKey(page.id),
+          artist: artistFromId(page.id!),
+          onPlay: playOne,
+          onPlayAll: (songs, {shuffle}) => playAll(songs, shuffle: shuffle),
           bottom: bottom),
     };
   }
