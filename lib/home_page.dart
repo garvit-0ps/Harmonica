@@ -2,6 +2,7 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'search.dart';
 import 'services/artists.dart';
@@ -311,6 +312,29 @@ class ArtistTile extends StatelessWidget {
   }
 }
 
+class Footer extends StatelessWidget {
+  const Footer({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final style = TextStyle(fontSize: 11, color: muted);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 28, 20, 32),
+      child: Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('\u00a92026 Harmonica v1.0', style: style),
+          const SizedBox(height: 2),
+          InkWell(
+            onTap: () => launchUrl(Uri.parse('https://github.com/garvit-0ps')),
+            child: Text('garvit-0ps', style: style.copyWith(decoration: TextDecoration.underline)),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
 class HomePage extends ConsumerWidget {
   const HomePage(
       {super.key,
@@ -452,6 +476,7 @@ class HomePage extends ConsumerWidget {
           );
         }),
       ),
+      const Footer(),
     ]);
   }
 
