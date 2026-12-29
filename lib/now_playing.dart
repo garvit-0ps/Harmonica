@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
-import '../comments_sheet.dart';
+import 'ambient.dart';
+import 'comments_sheet.dart';
 import 'services/library_store.dart';
 import 'services/output_device.dart';
 import 'services/lrc.dart';
@@ -36,10 +37,10 @@ class NowPlayingPanel extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final lyrics = ref.watch(trackLyricsProvider(track));
     final found = lyrics.valueOrNull;
-    // Dimmed while searching and when there is nothing to show.
+    // Looks dimmed while searching and when there is nothing to show.
     final available = found != null || lyrics.hasError;
     final favorite = ref.watch(libraryProvider).isFavorite(track.videoId);
-    final showLyrics = view == NowView.lyrics && (available || lyrics.isLoading);
+    final showLyrics = view == NowView.lyrics;
 
     final Widget body;
     if (view == NowView.queue) {
@@ -52,7 +53,7 @@ class NowPlayingPanel extends ConsumerWidget {
                   onPressed: () => ref.invalidate(trackLyricsProvider(track)),
                   child: const Text('Could not load lyrics. Retry'))),
           data: (data) => data == null
-              ? const Center(child: Text('No lyrics for this song.'))
+              ? const Center(child: Text('No lyrics found'))
               : LyricsBody(
                   key: ValueKey(track.videoId),
                   lyrics: data,
@@ -78,12 +79,14 @@ class NowPlayingPanel extends ConsumerWidget {
     }
 
     return Material(
-      color: Color.alphaBlend(scheme.primary.withValues(alpha: 0.08), scheme.surface),
+      color: scheme.surface,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
           side: BorderSide(color: scheme.outlineVariant)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      child: Ambient(
+        url: track.thumbnail,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.all(8),
           child: Align(
@@ -122,47 +125,41 @@ class NowPlayingPanel extends ConsumerWidget {
               TrackMenu(track),
             ]),
           ),
-        if (view != NowView.queue)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: Row(children: [
-              FutureBuilder<String>(
-                future: outputDeviceName(player),
-                builder: (_, snapshot) => Row(children: [
-                  const Icon(Icons.headphones, size: 18),
-                  const SizedBox(width: 6),
-                  Text(snapshot.data ?? 'System default',
-                      style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                ]),
-              ),
-              const Spacer(),
-              IconButton(
-                  tooltip: 'Comments',
-                  icon: const Icon(Icons.comment_outlined),
-                  onPressed: () => showComments(context, track)),
-            ]),
-          ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+          child: Row(children: [
+            const Icon(Icons.headphones, size: 18),
+            const SizedBox(width: 6),
+            Expanded(
+                child: FutureBuilder<String>(
+                    future: outputDeviceName(player),
+                    builder: (_, snapshot) => Text(snapshot.data ?? 'System default',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)))),
             IconButton(
                 tooltip: available ? 'Lyrics' : 'Lyrics not available',
                 isSelected: showLyrics,
-                color: showLyrics ? scheme.primary : null,
+                color: showLyrics
+                    ? scheme.primary
+                    : available
+                        ? null
+                        : scheme.onSurface.withValues(alpha: 0.38),
                 icon: const Icon(Icons.lyrics_outlined),
-                onPressed: available
-                    ? () => onView(showLyrics ? NowView.art : NowView.lyrics)
-                    : null),
+                onPressed: () => onView(showLyrics ? NowView.art : NowView.lyrics)),
+            IconButton(
+                tooltip: 'Comments',
+                icon: const Icon(Icons.comment_outlined),
+                onPressed: () => showComments(context, track)),
             IconButton(
                 tooltip: 'Up Next',
                 isSelected: view == NowView.queue,
                 color: view == NowView.queue ? scheme.primary : null,
                 icon: const Icon(Icons.queue_music),
-                onPressed: () =>
-                    onView(view == NowView.queue ? NowView.art : NowView.queue)),
+                onPressed: () => onView(view == NowView.queue ? NowView.art : NowView.queue)),
           ]),
         ),
-      ]),
+      ])),
     );
   }
 }

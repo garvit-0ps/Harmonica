@@ -8,6 +8,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 
 import 'artist_page.dart';
+import 'ambient.dart';
 import 'dock.dart';
 import 'genre_page.dart';
 import 'home_page.dart';
@@ -29,6 +30,7 @@ import 'services/window.dart';
 import 'services/youtube_service.dart';
 import 'services/youtube_sync.dart';
 import 'settings.dart';
+import 'shortcuts.dart';
 import 'sidebar.dart';
 import 'startup.dart';
 import 'theme.dart';
@@ -108,7 +110,10 @@ class _HomeState extends ConsumerState<Home> {
   String message = 'Type in the search bar above.';
   String lastQuery = '';
   bool searching = false, resolving = false, ready = false, retried = false;
-  bool failed = false, recommending = false;
+  bool failed = false;
+
+  /// The queue version being fetched for, if any.
+  int? recommendingFor;
   int searchRequest = 0, playRequest = 0, queueVersion = 0;
   DateTime? lastRecommendation;
   String? corrected;
@@ -151,6 +156,7 @@ class _HomeState extends ConsumerState<Home> {
         if (identical(deck, player) && state == ProcessingState.completed) finished();
       });
     }
+    FocusManager.instance.addEarlyKeyEventHandler(onKey);
     playCounter = Timer.periodic(const Duration(seconds: 1), (_) {
       countPlay();
       prefetchNext();
@@ -160,6 +166,7 @@ class _HomeState extends ConsumerState<Home> {
   @override
   void dispose() {
     queueVersion++;
+    FocusManager.instance.removeEarlyKeyEventHandler(onKey);
     playCounter?.cancel();
     fader.dispose();
     panelFocus.dispose();
@@ -299,23 +306,77 @@ class _HomeState extends ConsumerState<Home> {
     extendQueue();
   }
 
+  /// Player shortcuts. They stay out of the way of typing and open dialogs.
+  KeyEventResult onKey(KeyEvent event) {
+    if (event is KeyUpEvent || !mounted || typingInTextField()) return KeyEventResult.ignored;
+    if (ModalRoute.of(context)?.isCurrent != true) return KeyEventResult.ignored;
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed || keyboard.isAltPressed || keyboard.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final key = playerKey(event, shift: keyboard.isShiftPressed);
+    if (key == null) return KeyEventResult.ignored;
+    if (event is KeyRepeatEvent && !repeats(key)) return KeyEventResult.handled;
+    switch (key) {
+      case PlayerKey.help:
+        // The mini player is too small for the dialog.
+        if (!mini) showShortcutHelp(context);
+      case PlayerKey.louder:
+        fader.setVolume((fader.volume.value + 0.05).clamp(0.0, 1.0));
+      case PlayerKey.quieter:
+        fader.setVolume((fader.volume.value - 0.05).clamp(0.0, 1.0));
+      case PlayerKey.mute:
+        fader.toggleMute();
+      case PlayerKey.playPause:
+      case PlayerKey.back:
+      case PlayerKey.forward:
+      case PlayerKey.like:
+      case PlayerKey.next:
+      case PlayerKey.previous:
+        if (tracks.isEmpty) return KeyEventResult.ignored;
+        if (key == PlayerKey.like) {
+          ref.read(libraryProvider.notifier).toggleFavorite(tracks[queue.index]);
+        } else if (key == PlayerKey.next) {
+          load(queue.next);
+        } else if (key == PlayerKey.previous) {
+          load(queue.previous);
+        } else if (key == PlayerKey.playPause) {
+          if (!resolving) togglePlay();
+        } else if (ready) {
+          seekBy(Duration(seconds: key == PlayerKey.back ? -5 : 5));
+        }
+    }
+    return KeyEventResult.handled;
+  }
+
+  void seekBy(Duration change) {
+    final total = player.duration;
+    if (total == null) return;
+    var to = player.position + change;
+    if (to < Duration.zero) to = Duration.zero;
+    if (to > total) to = total;
+    seek(to);
+  }
+
   /// Appends similar songs when the queue is nearly finished.
   Future<void> extendQueue() async {
-    if (!ref.read(settingsProvider).endless || recommending || tracks.isEmpty) return;
+    if (!ref.read(settingsProvider).endless || tracks.isEmpty) return;
+    if (recommendingFor == queueVersion) return;
     if (queue.repeat != Repeat.off || queue.upcoming.length > 2) return;
     final last = lastRecommendation;
     if (last != null && DateTime.now().difference(last) < const Duration(seconds: 30)) return;
-    recommending = true;
     lastRecommendation = DateTime.now();
     final version = queueVersion;
+    recommendingFor = version;
     final current = tracks[queue.index];
     try {
       final client = ref.read(suggestionClientProvider);
       final avoid = [...tracks, ...ref.read(libraryProvider).history];
       final found = await autoplaySongs(
-          current, avoid, () => similarTracks(client, current, avoid));
+          current, avoid, () => similarTracks(client, current, avoid, limit: radioBatch));
       if (!mounted || version != queueVersion) return;
-      if (!ref.read(settingsProvider).endless) return;
+      // Repeat may have been switched on while we were searching.
+      if (!ref.read(settingsProvider).endless || queue.repeat != Repeat.off) return;
       if (tracks[queue.index].videoId != current.videoId) return;
       final ids = {for (final t in tracks) t.videoId};
       final fresh = found.where((t) => !ids.contains(t.videoId)).toList();
@@ -329,7 +390,7 @@ class _HomeState extends ConsumerState<Home> {
     } catch (e) {
       debugPrint('No recommendations: ${e.runtimeType}');
     } finally {
-      recommending = false;
+      if (recommendingFor == version) recommendingFor = null;
     }
   }
 
@@ -662,8 +723,11 @@ class _HomeState extends ConsumerState<Home> {
   Widget pageView(double bottom) {
     final playing = tracks.isEmpty ? null : tracks[queue.index].videoId;
     return switch (page.kind) {
-      PageKind.home => HomePage(
-          onPlay: playOne, onGo: go, onSearch: () => go(PageKind.search), bottom: bottom),
+      PageKind.home => Ambient(
+          url: tracks.isEmpty ? null : tracks[queue.index].thumbnail,
+          height: 280,
+          child: HomePage(
+              onPlay: playOne, onGo: go, onSearch: () => go(PageKind.search), bottom: bottom)),
       PageKind.search => resultsPanel(bottom),
       PageKind.playlists => PlaylistsPage(onGo: go, bottom: bottom),
       PageKind.collection => CollectionPage(

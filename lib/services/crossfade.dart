@@ -71,6 +71,18 @@ class Crossfader {
     if (_stage != _Stage.fading) _active.setVolume(value);
   }
 
+  double _unmuted = 1;
+
+  /// Shared by the dock and the keyboard, so both restore the same level.
+  void toggleMute() {
+    if (volume.value > 0) {
+      _unmuted = volume.value;
+      setVolume(0);
+    } else {
+      setVolume(_unmuted);
+    }
+  }
+
   /// The user paused, sought or muted: stop any overlap and keep this song.
   void interrupt() {
     _holdUntil = DateTime.now().add(_settle);

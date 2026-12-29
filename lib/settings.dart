@@ -13,7 +13,7 @@ class AppSettings {
   const AppSettings(
       {this.glass = true,
       this.tinted = true,
-      this.endless = false,
+      this.endless = true,
       this.crossfade = false,
       this.logo = 'auto',
       this.eqEnabled = true,
@@ -62,7 +62,7 @@ Future<AppSettings> loadSettings() async {
     return AppSettings(
         glass: p.get('glass_enabled') != false,
         tinted: p.get('glass_style') != 'clear',
-        endless: p.get('endless_queue') == true,
+        endless: p.get('endless_queue') != false,
         crossfade: p.get('crossfade_enabled') == true,
         logo: logo == 'dark' || logo == 'light' ? logo as String : 'auto',
         eqEnabled: eq.enabled,

@@ -35,7 +35,7 @@ class QueueView extends ConsumerWidget {
               TextButton(
                   onPressed: order.length > 1 ? onClear : null, child: const Text('Clear')),
               FilterChip(
-                  label: const Text('Endless Queue'),
+                  label: const Text('Endless Radio'),
                   selected: settings.endless,
                   onSelected: (on) => ref
                       .read(settingsProvider.notifier)

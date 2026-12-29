@@ -45,14 +45,28 @@ Future<List<Track>> youtubeMix(String videoId) async {
   return parseMix(await out.timeout(const Duration(seconds: 5)));
 }
 
-/// The Mix first; a filtered search if it gives nothing usable.
+/// How many songs Endless Radio adds at a time.
+const radioBatch = 15;
+
+/// The Mix first, topped up by a filtered search when it gives too few.
 Future<List<Track>> autoplaySongs(Track current, List<Track> avoid,
     Future<List<Track>> Function() fallback) async {
+  var picks = <Track>[];
   try {
-    final picks = pickSongs(await youtubeMix(current.videoId), [current, ...avoid]);
-    if (picks.isNotEmpty) return picks;
+    picks = pickSongs(await youtubeMix(current.videoId), [current, ...avoid],
+        limit: radioBatch);
   } catch (e) {
     debugPrint('No mix: ${e.runtimeType}');
   }
-  return pickSongs(await fallback(), [current, ...avoid]);
+  if (picks.length >= 10) return picks;
+  try {
+    return [
+      ...picks,
+      ...pickSongs(await fallback(), [current, ...avoid, ...picks],
+          limit: radioBatch - picks.length)
+    ];
+  } catch (e) {
+    if (picks.isEmpty) rethrow;
+    return picks;
+  }
 }

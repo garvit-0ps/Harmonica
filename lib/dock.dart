@@ -45,8 +45,6 @@ class PlayerDock extends ConsumerStatefulWidget {
 }
 
 class _PlayerDockState extends ConsumerState<PlayerDock> {
-  double lastVolume = 1;
-
   Widget button(String tip, IconData icon, VoidCallback? onPressed, {bool on = false}) {
     final glass = ref.watch(settingsProvider).glass;
     // On the frosted surface every icon is a crisp white, dimmed a little when unselected.
@@ -76,14 +74,8 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
                     width: 220,
                     child: Row(children: [
                       button(value == 0 ? 'Unmute' : 'Mute',
-                          value == 0 ? Icons.volume_off : Icons.volume_up, () {
-                        if (value > 0) {
-                          lastVolume = value;
-                          widget.fader.setVolume(0);
-                        } else {
-                          widget.fader.setVolume(lastVolume);
-                        }
-                      }),
+                          value == 0 ? Icons.volume_off : Icons.volume_up,
+                          widget.fader.toggleMute),
                       Expanded(child: Slider(value: value, onChanged: widget.fader.setVolume)),
                     ]),
                   )),
