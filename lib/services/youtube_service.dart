@@ -14,9 +14,12 @@ class Track {
 
 /// A short-lived stream URL and the headers needed to open it.
 class AudioStream {
-  const AudioStream(this.url, this.headers);
+  const AudioStream(this.url, this.headers, {this.direct = false});
   final Uri url;
   final Map<String, String> headers;
+
+  /// Found by the quick in-app lookup, not by yt-dlp.
+  final bool direct;
 }
 
 class ExtractionException implements Exception {

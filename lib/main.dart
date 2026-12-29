@@ -17,12 +17,14 @@ import 'playlist_page.dart';
 import 'popups.dart';
 import 'search.dart';
 import 'services/crossfade.dart';
+import 'services/fast_stream.dart';
 import 'services/library_store.dart';
 import 'services/mix_service.dart';
 import 'services/play_queue.dart';
 import 'services/artists.dart';
 import 'services/recommendations.dart';
 import 'services/smart_search.dart';
+import 'services/stream_resolver.dart';
 import 'services/window.dart';
 import 'services/youtube_service.dart';
 import 'services/youtube_sync.dart';
@@ -113,6 +115,12 @@ class _HomeState extends ConsumerState<Home> {
   bool mini = false;
   final window = MiniWindow();
   late final Crossfader fader;
+  late final StreamResolver resolver;
+
+  /// The stream now playing, and whether its URL had been used before.
+  AudioStream? current;
+  bool reused = false;
+  String? prefetched;
 
   /// The player in charge. It changes after each crossfade.
   AudioPlayer get player => fader.active;
@@ -123,7 +131,13 @@ class _HomeState extends ConsumerState<Home> {
     // Created at startup so that a sync paused for quota can resume.
     ref.read(youtubeSyncProvider);
     final decks = [ref.read(playerProvider), ref.read(sparePlayerProvider)];
-    fader = Crossfader(first: decks[0], second: decks[1], upNext: upNext, onSwap: swapped);
+    resolver = ref.read(streamResolverProvider(ref.read(youtubeProvider)));
+    fader = Crossfader(
+        first: decks[0],
+        second: decks[1],
+        resolver: resolver,
+        upNext: upNext,
+        onSwap: swapped);
     for (final deck in decks) {
       deck.playbackEventStream.listen((_) {}, onError: (Object e, StackTrace s) {
         debugPrint(describeError(e));
@@ -137,7 +151,10 @@ class _HomeState extends ConsumerState<Home> {
         if (identical(deck, player) && state == ProcessingState.completed) finished();
       });
     }
-    playCounter = Timer.periodic(const Duration(seconds: 1), (_) => countPlay());
+    playCounter = Timer.periodic(const Duration(seconds: 1), (_) {
+      countPlay();
+      prefetchNext();
+    });
   }
 
   @override
@@ -257,6 +274,19 @@ class _HomeState extends ConsumerState<Home> {
     ref.read(libraryProvider.notifier).countPlay(tracks[queue.index]);
   }
 
+  /// Looks up the next song a few seconds in, so that it starts at once.
+  void prefetchNext() {
+    if (!ready || !player.playing || player.position < const Duration(seconds: 5)) return;
+    if (queue.repeat == Repeat.one) return;
+    final next = queue.next;
+    if (next == null || next == queue.index) return;
+    final id = tracks[next].videoId;
+    if (id == prefetched) return;
+    prefetched = id;
+    resolver.resolve(id, background: true).then((_) {},
+        onError: (Object e) => debugPrint('Prefetch skipped. ${describeError(e)}'));
+  }
+
   void seek(Duration to) {
     fader.interrupt();
     player.seek(to);
@@ -316,6 +346,8 @@ class _HomeState extends ConsumerState<Home> {
     final i = tracks.indexWhere((t) => t.videoId == videoId);
     if (!mounted || i < 0) return;
     playRequest++;
+    current = fader.swapped;
+    reused = fader.swappedReused;
     setState(() {
       queue.index = i;
       ready = true;
@@ -369,7 +401,8 @@ class _HomeState extends ConsumerState<Home> {
     }
   }
 
-  Future<void> load(int? i, {Duration at = Duration.zero, bool retry = false}) async {
+  Future<void> load(int? i,
+      {Duration at = Duration.zero, bool retry = false, bool safe = false}) async {
     if (i == null || !mounted) return;
     fader.reset();
     final mine = ++playRequest;
@@ -382,16 +415,25 @@ class _HomeState extends ConsumerState<Home> {
       retried = retry;
       if (!retry) counted = false;
     });
+    current = null;
+    AudioStream? stream;
+    var usedBefore = false;
     try {
+      // The lookup runs while the player resets.
+      final lookup = resolver.resolve(videoId, safe: safe)..ignore();
       await player.stop();
       if (stale()) return;
-      final stream = await ref.read(youtubeProvider).audioUrl(videoId);
+      stream = await lookup;
       if (stale()) return;
+      usedBefore = resolver.markOpened(stream);
       await player
           .setAudioSource(AudioSource.uri(stream.url, headers: stream.headers),
               initialPosition: at)
           .timeout(const Duration(seconds: 30));
       if (stale()) return;
+      resolver.succeeded(stream);
+      current = stream;
+      reused = usedBefore;
       setState(() {
         ready = true;
         resolving = false;
@@ -402,9 +444,11 @@ class _HomeState extends ConsumerState<Home> {
     } catch (e) {
       debugPrint(describeError(e));
       if (stale()) return;
-      // The URL resolved but would not open: extract a fresh one once.
-      if (!retry && e is! ExtractionException) {
-        await load(queue.index, at: at, retry: true);
+      // The URL resolved but would not open. A stale reused URL gets a fresh
+      // quick lookup; anything else goes to yt-dlp.
+      if (!safe && e is! ExtractionException) {
+        if (stream != null) resolver.failed(videoId, stream, reused: usedBefore);
+        await load(queue.index, at: at, retry: true, safe: !usedBefore);
         return;
       }
       setState(() => resolving = false);
@@ -415,11 +459,20 @@ class _HomeState extends ConsumerState<Home> {
   /// Gets a fresh URL once, in case the old one expired.
   void recover(Object e) {
     if (!retried) {
-      load(queue.index, at: player.position, retry: true);
+      refetch();
     } else {
       setState(() => ready = false);
       say(describeError(e));
     }
+  }
+
+  /// The stream broke while playing: get another and carry on from here.
+  void refetch() {
+    final stream = current;
+    if (stream != null) {
+      resolver.failed(tracks[queue.index].videoId, stream, reused: reused);
+    }
+    load(queue.index, at: player.position, retry: true, safe: !reused);
   }
 
   void finished() {
@@ -429,7 +482,7 @@ class _HomeState extends ConsumerState<Home> {
     final length = tracks[queue.index].duration;
     final endedEarly = length != null && length - player.position > const Duration(seconds: 15);
     if (endedEarly && !retried) {
-      load(queue.index, at: player.position, retry: true);
+      refetch();
     } else {
       load(queue.afterEnd);
     }

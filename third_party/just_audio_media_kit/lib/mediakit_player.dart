@@ -2,6 +2,7 @@ library just_audio_media_kit;
 
 import 'dart:async';
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/foundation.dart';
 
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
@@ -182,6 +183,11 @@ class MediaKitPlayer extends AudioPlayerPlatform {
           _errorCode = kErrorCode;
           _errorMessage = error;
           _updatePlaybackEvent();
+          // Harmonia addition: fail the load now, not after a 30 s timeout.
+          if (errorUri != null && _loadCompleter?.isCompleted == false) {
+            _loadCompleter!.completeError(
+                PlatformException(code: '$kErrorCode', message: error));
+          }
         }
         _logger.severe('ERROR OCCURRED: $error');
       }),
@@ -270,6 +276,8 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     _logger.finest('load(${request.toMap()})');
     _mediaOpened = false;
     _loadCompleter = Completer();
+    // The error listener may fail it before anyone is waiting.
+    _loadCompleter!.future.ignore();
     _currentIndex = request.initialIndex ?? 0;
     _bufferedPosition = Duration.zero;
     _position = Duration.zero;

@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 
+import 'stream_resolver.dart';
 import 'youtube_service.dart';
 
 const crossfadeDuration = Duration(seconds: 6);
@@ -30,6 +31,7 @@ class Crossfader {
   Crossfader(
       {required AudioPlayer first,
       required AudioPlayer second,
+      required this.resolver,
       required this.upNext,
       required this.onSwap})
       : _active = first,
@@ -49,8 +51,11 @@ class Crossfader {
   AudioPlayer _active, _spare;
   AudioPlayer get active => _active;
 
-  /// Separate from playback's service, so extractions don't cancel each other.
-  YoutubeService? _service;
+  final StreamResolver resolver;
+
+  /// The hidden player's stream, and after a swap the one now playing.
+  AudioStream? _stream, swapped;
+  bool _reused = false, swappedReused = false;
   late final Timer _timer;
   _Stage _stage = _Stage.idle;
   String? _videoId, _failedId;
@@ -88,16 +93,19 @@ class Crossfader {
     _clock.stop();
     if (old == _Stage.idle) return;
     if (old == _Stage.fading) _active.setVolume(volume.value);
-    // Closing also ends a yt-dlp run that is still going.
-    _service?.close();
-    _service = null;
+    // A lookup still running is left to finish: it fills the cache.
     _spare.setVolume(0);
     _spare.stop();
   }
 
   /// The hidden player could not use its stream.
   void spareFailed() {
-    if (_stage != _Stage.idle) _giveUp();
+    if (_stage == _Stage.idle) return;
+    final stream = _stream;
+    if (stream != null && _videoId != null) {
+      resolver.failed(_videoId!, stream, reused: _reused);
+    }
+    _giveUp();
   }
 
   /// Finishes a running fade at once. Returns false if none was running.
@@ -115,6 +123,8 @@ class Crossfader {
     _active.setVolume(volume.value);
     old.setVolume(0);
     old.stop();
+    swapped = _stream;
+    swappedReused = _reused;
     onSwap(id);
     return true;
   }
@@ -122,7 +132,6 @@ class Crossfader {
   void dispose() {
     _timer.cancel();
     _generation++;
-    _service?.close();
     volume.dispose();
   }
 
@@ -177,14 +186,18 @@ class Crossfader {
     _stage = _Stage.preparing;
     _videoId = next.videoId;
     final deck = _spare;
+    _stream = null;
+    AudioStream? stream;
+    var usedBefore = false;
     try {
-      final service = _service ??= YoutubeService();
-      final stream = await service.audioUrl(next.videoId);
+      stream = await resolver.resolve(next.videoId, background: true);
       if (stale()) return;
       await deck.stop();
       if (stale()) return;
       await deck.setVolume(0);
       if (stale()) return;
+      _stream = stream;
+      usedBefore = _reused = resolver.markOpened(stream);
       await deck
           .setAudioSource(AudioSource.uri(stream.url, headers: stream.headers))
           .timeout(const Duration(seconds: 30));
@@ -192,6 +205,9 @@ class Crossfader {
       _stage = _Stage.ready;
     } catch (e) {
       if (stale()) return;
+      if (stream != null && e is! ExtractionException) {
+        resolver.failed(next.videoId, stream, reused: usedBefore);
+      }
       debugPrint('Crossfade skipped. ${describeError(e)}');
       _giveUp();
     }
