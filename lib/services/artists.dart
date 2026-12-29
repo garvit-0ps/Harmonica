@@ -21,7 +21,7 @@ String _short(int n) {
 /// Channels found across a few music searches, de-duplicated and ranked by
 /// subscriber count. This reflects search relevance, not a real global chart.
 Future<List<Artist>> topArtists(YoutubeExplode client) async {
-  final seen = <String, Artist>{};
+  final seen = <String, SearchChannel>{};
   for (final query in const ['popular music artist', 'hit songs 2026', 'top hindi singer']) {
     try {
       final found = await client.search
@@ -29,16 +29,26 @@ Future<List<Artist>> topArtists(YoutubeExplode client) async {
           .timeout(const Duration(seconds: 15));
       for (final item in found) {
         if (item is! SearchChannel) continue;
-        seen.putIfAbsent(
-            item.id.value,
-            () => Artist(item.id.value, item.name, item.subscribersCount ?? 0,
-                item.thumbnails.isEmpty ? '' : item.thumbnails.last.url.toString()));
+        seen.putIfAbsent(item.id.value, () => item);
       }
     } catch (e) {
       debugPrint('Artist search failed: ${e.runtimeType}');
     }
   }
-  final list = seen.values.toList()..sort((a, b) => b.subscribers.compareTo(a.subscribers));
+  // Search results carry no subscriber count, so each channel is looked up.
+  final list = await Future.wait(seen.values.take(18).map((found) async {
+    var avatar = found.thumbnails.isEmpty ? '' : found.thumbnails.last.url.toString();
+    var subscribers = 0;
+    try {
+      final channel = await client.channels.get(found.id).timeout(const Duration(seconds: 15));
+      subscribers = channel.subscribersCount ?? 0;
+      if (channel.logoUrl.isNotEmpty) avatar = channel.logoUrl;
+    } catch (e) {
+      debugPrint('Artist details failed: ${e.runtimeType}');
+    }
+    return Artist(found.id.value, found.name, subscribers, avatar);
+  }));
+  list.sort((a, b) => b.subscribers.compareTo(a.subscribers));
   return list.take(9).toList();
 }
 
@@ -63,8 +73,8 @@ Future<ArtistProfile> loadArtist(YoutubeExplode client, Artist artist) async {
   final uploads = <Track>[];
   try {
     final videos =
-        await client.channels.getUploads(ChannelId(artist.channelId)).timeout(const Duration(seconds: 20));
-    for (final v in videos) {
+        client.channels.getUploads(ChannelId(artist.channelId)).timeout(const Duration(seconds: 20));
+    await for (final v in videos) {
       if (uploads.length == 20) break;
       final length = v.duration;
       if (length != null && isSong(v.title, length)) {
@@ -74,13 +84,14 @@ Future<ArtistProfile> loadArtist(YoutubeExplode client, Artist artist) async {
   } catch (e) {
     debugPrint('Channel uploads failed: ${e.runtimeType}');
   }
+  final banner = channel?.bannerUrl;
   return ArtistProfile(
       channel == null
           ? artist
           : Artist(artist.channelId, channel.title,
               channel.subscribersCount ?? artist.subscribers,
-              channel.logoUrl.toString()),
-      channel?.bannerUrl?.toString(),
+              channel.logoUrl),
+      banner == null || banner.isEmpty ? null : banner,
       null,
       uploads);
 }

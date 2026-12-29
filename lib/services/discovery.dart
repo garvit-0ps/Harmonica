@@ -1,8 +1,6 @@
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
-import 'library.dart';
-import 'metadata.dart';
 import 'mix_service.dart';
 import 'music_filter.dart';
 import 'youtube_account.dart';

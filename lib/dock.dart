@@ -147,7 +147,7 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
         );
       });
 
-  Widget info(Color muted) => Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+  Widget info(Color muted, Color? titleColor) => Column(mainAxisAlignment: MainAxisAlignment.center, children: [
         Tooltip(
           message: 'Now Playing',
           child: InkWell(
@@ -165,7 +165,8 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                   Marquee(widget.track.title,
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                      style: TextStyle(
+                          color: titleColor, fontWeight: FontWeight.w700, fontSize: 13)),
                   Marquee(widget.track.channel, style: TextStyle(color: muted, fontSize: 12)),
                 ])),
               ]),
@@ -204,7 +205,7 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
                   repeat == Repeat.one ? Icons.repeat_one : Icons.repeat, widget.onRepeat,
                   on: repeat != Repeat.off),
             divider(),
-            Expanded(child: info(muted)),
+            Expanded(child: info(muted, settings.glass ? Colors.white : null)),
             divider(),
             if (roomy) ...[
               button(favorite ? 'Remove from Favorites' : 'Add to Favorites',

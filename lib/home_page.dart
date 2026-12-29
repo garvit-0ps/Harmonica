@@ -216,7 +216,7 @@ class AsyncShelf<T> extends ConsumerWidget {
       required this.empty,
       required this.builder});
   final String title;
-  final ProviderListenable<AsyncValue<T>> provider;
+  final ProviderBase<AsyncValue<T>> provider;
   final double height;
   final String empty;
   final List<Widget> Function(T data) builder;

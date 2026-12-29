@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'search.dart' show suggestionClientProvider;
 import 'services/genres.dart';
 import 'services/youtube_service.dart';
 import 'widgets.dart';
