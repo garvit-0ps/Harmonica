@@ -5,4 +5,4 @@ play/pause, seek, volume, next/previous, queue, shuffle, repeat.
 
 Not built: playlists, library, favorites, history, M3U/PLS import, settings.
 
-Extract the whole ZIP, then run harmonia.exe. Internet is required.
+Extract the whole ZIP, then run harmonica.exe. Internet is required.
