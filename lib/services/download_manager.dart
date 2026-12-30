@@ -89,16 +89,29 @@ class _Task {
   Future<void>? killing;
   bool cancelled = false;
   bool committing = false;
+  String? timedOut;
+
+  /// Completes if the process ignores being killed.
+  final abandoned = Completer<int>();
 }
 
 class DownloadManager {
-  DownloadManager(this.store, {this.runner = const SystemProcessRunner(), String? binFolder})
+  DownloadManager(this.store,
+      {this.runner = const SystemProcessRunner(),
+      String? binFolder,
+      this.stallTimeout = const Duration(minutes: 2),
+      this.overallTimeout = const Duration(hours: 2),
+      this.killGrace = const Duration(seconds: 10)})
       : binFolder = binFolder ??
             '${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}bin';
 
   final DownloadStore store;
   final ProcessRunner runner;
   final String binFolder;
+
+  /// No new output for this long, or running this long in all, ends yt-dlp.
+  final Duration stallTimeout, overallTimeout, killGrace;
+  bool _closing = false;
 
   final _tasks = <String, _Task>{};
   final _states = <String, DownloadState>{};
@@ -117,6 +130,7 @@ class DownloadManager {
       return Future.value(
           DownloadState(id, DownloadStatus.failed, error: 'Invalid video ID.'));
     }
+    if (_closing) return Future.value(DownloadState(id, DownloadStatus.cancelled));
     final active = _tasks[id];
     if (active != null) {
       if (!active.cancelled) return active.done.future;
@@ -149,7 +163,9 @@ class DownloadManager {
     _states.remove(videoId);
   }
 
+  /// Stops every download and its processes, and accepts no more.
   Future<void> dispose() async {
+    _closing = true;
     await Future.wait([for (final id in _tasks.keys.toList()) cancel(id)]);
     await _changes.close();
   }
@@ -160,8 +176,10 @@ class DownloadManager {
     return task.killing ??= Future(() async {
       try {
         await process.kill();
+        await process.exitCode.timeout(killGrace);
       } catch (e) {
         debugPrint('Could not stop yt-dlp: $e');
+        if (!task.abandoned.isCompleted) task.abandoned.complete(-1);
       }
     });
   }
@@ -262,12 +280,33 @@ class DownloadManager {
     const decoder = Utf8Decoder(allowMalformed: true);
     var lastError = '';
     var percent = -1;
+
+    void expire(String reason) {
+      if (task.cancelled) return;
+      task.timedOut ??= reason;
+      unawaited(_kill(task));
+    }
+
+    final overall = Timer(overallTimeout, () => expire('Download took too long.'));
+    Timer watch() => Timer(stallTimeout, () => expire('Download stalled. Try again.'));
+    var stall = watch();
+    var lastLine = '';
+    var finished = false;
+    // A repeated line (the same byte count) is not progress.
+    void alive(String line) {
+      if (finished || line == lastLine) return;
+      lastLine = line;
+      stall.cancel();
+      stall = watch();
+    }
+
     Future<void> read(Stream<List<int>> stream, void Function(String) onLine) => stream
         .transform(decoder)
         .transform(const LineSplitter())
         .forEach(onLine)
         .then((_) {}, onError: (Object _) {});
     final output = read(process.stdout, (line) {
+      alive(line);
       final value = parseProgress(line);
       if (value == null || task.cancelled) return;
       final next = (value * 100).floor();
@@ -276,14 +315,24 @@ class DownloadManager {
       _emit(DownloadState(id, DownloadStatus.downloading, progress: value));
     });
     final errors = read(process.stderr, (line) {
+      alive(line);
       if (line.startsWith('ERROR:')) lastError = line;
     });
 
     if (task.cancelled) await _kill(task); // Cancelled while starting.
-    final code = await process.exitCode;
+    final int code;
+    try {
+      code = await Future.any([process.exitCode, task.abandoned.future]);
+    } finally {
+      finished = true;
+      overall.cancel();
+      stall.cancel();
+    }
     await Future.wait([output, errors])
         .timeout(const Duration(seconds: 5), onTimeout: () => const []);
     if (task.cancelled) return cancelled;
+    final expired = task.timedOut;
+    if (code != 0 && expired != null) return failed(expired);
     if (code != 0) {
       final text = lastError.replaceAll(RegExp(r'https?://\S+'), '<url>');
       return failed('yt-dlp exit code $code. '

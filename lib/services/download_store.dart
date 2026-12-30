@@ -219,6 +219,15 @@ class DownloadStore extends ChangeNotifier {
   Future<void> get settled =>
       _reconciliation?.then((_) {}, onError: (Object _) {}) ?? Future.value();
 
+  /// Drops records whose files were deleted or changed while the app is open.
+  Future<void> prune() async {
+    await settled;
+    await load();
+    for (final id in _records.keys.toList()) {
+      await localUri(id);
+    }
+  }
+
   Future<int> _reconcile() async {
     await load();
     if (_readOnly) return 0;

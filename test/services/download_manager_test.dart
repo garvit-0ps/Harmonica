@@ -126,6 +126,42 @@ void main() {
     expect(await store.deleteMarker(id).exists(), isFalse);
   });
 
+  DownloadManager timed({Duration? stall, Duration? overall}) => DownloadManager(store,
+      runner: runner,
+      binFolder: root.path,
+      stallTimeout: stall ?? const Duration(minutes: 1),
+      overallTimeout: overall ?? const Duration(minutes: 1));
+
+  for (final (name, message, watched) in [
+    ('stalled', 'stalled', () => timed(stall: const Duration(milliseconds: 50))),
+    ('endless', 'too long', () => timed(overall: const Duration(milliseconds: 50))),
+  ]) {
+    test('a $name download is killed and cleaned up', () async {
+      final slow = watched();
+      final result = slow.start(track);
+      final process = await runner.first;
+      process.write('$id.partial.m4a.part');
+
+      final state = await result;
+      expect(state.status, DownloadStatus.failed);
+      expect(state.error, contains(message));
+      expect(process.kills, 1);
+      expect(await store.audioFolder.list().toList(), isEmpty);
+      await slow.dispose();
+    });
+  }
+
+  test('dispose kills the running download and refuses new ones', () async {
+    final result = manager.start(track);
+    final process = await runner.first;
+    await manager.dispose();
+
+    expect((await result).status, DownloadStatus.cancelled);
+    expect(process.kills, 1);
+    expect((await manager.start(track)).status, DownloadStatus.cancelled);
+    expect(runner.processes, hasLength(1));
+  });
+
   test('duplicate starts share one process', () async {
     final one = manager.start(track);
     final two = manager.start(track);

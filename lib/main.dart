@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
@@ -24,6 +25,7 @@ import 'services/crossfade.dart';
 import 'services/download_providers.dart';
 import 'services/download_store.dart';
 import 'services/fast_stream.dart';
+import 'services/fuzzy.dart';
 import 'services/library_store.dart';
 import 'services/media_controls.dart';
 import 'services/media_controls_windows.dart';
@@ -135,6 +137,7 @@ class _HomeState extends ConsumerState<Home> {
   late final Crossfader fader;
   late final SleepTimer sleep;
   late final MediaControls media;
+  late final AppLifecycleListener lifecycle;
   late final StreamResolver resolver;
 
   /// The stream now playing, and whether its URL had been used before.
@@ -164,6 +167,8 @@ class _HomeState extends ConsumerState<Home> {
         ? WindowsMediaBackend()
         : const NoopMediaBackend());
     unawaited(media.init(onMediaCommand));
+    lifecycle = AppLifecycleListener(
+        onExitRequested: shutDown, onResume: () => unawaited(pruneDownloads()));
     for (final deck in decks) {
       deck.playerStateStream.listen((_) => syncMedia(), onError: (Object _) {});
       deck.playbackEventStream.listen((_) {}, onError: (Object e, StackTrace s) {
@@ -192,6 +197,7 @@ class _HomeState extends ConsumerState<Home> {
     playCounter?.cancel();
     sleep.dispose();
     unawaited(media.dispose());
+    lifecycle.dispose();
     fader.dispose();
     panelFocus.dispose();
     searchFocus.dispose();
@@ -275,7 +281,43 @@ class _HomeState extends ConsumerState<Home> {
         }
       });
 
+  /// Ends yt-dlp before the window closes, without ever blocking the close.
+  Future<AppExitResponse> shutDown() async {
+    try {
+      await Future.wait([
+        YoutubeService.stopAll(),
+        ref.read(downloadManagerProvider).dispose(),
+      ]).timeout(const Duration(seconds: 5));
+    } catch (e) {
+      debugPrint('Could not stop everything before closing: $e');
+    }
+    return AppExitResponse.exit;
+  }
+
+  /// Notices downloads deleted outside the app.
+  Future<void> pruneDownloads() async {
+    try {
+      await ref.read(downloadStoreProvider).prune();
+    } catch (e) {
+      debugPrint('Could not check the downloads: $e');
+    }
+  }
+
+  /// Saved songs that look like what was typed.
+  List<Track> savedMatches(String words) {
+    final library = ref.read(libraryProvider);
+    return localMatches(words, [
+      for (final r in ref.read(downloadStoreProvider).records)
+        Track(r.videoId, r.title, r.channel, r.duration, r.thumbnail),
+      ...library.favorites,
+      for (final p in library.playlists) ...p.tracks,
+      ...library.history,
+      ...library.mostPlayed,
+    ]);
+  }
+
   void go(PageKind kind, [String? id]) {
+    if (kind == PageKind.downloads) unawaited(pruneDownloads());
     setState(() {
       page = (kind: kind, id: id);
       settingsOpen = false;
@@ -584,19 +626,32 @@ class _HomeState extends ConsumerState<Home> {
     });
     try {
       final (found, fixed) = await smartSearch(words, ref.read(youtubeProvider).search,
-          ref.read(suggestionClientProvider).search.getQuerySuggestions);
+          ref.read(suggestionClientProvider).search.getQuerySuggestions,
+          recent: ref.read(historyProvider));
       if (!mounted || mine != searchRequest) return;
+      // Saved songs are mixed in only when the exact search found nothing.
+      final exact = found.isNotEmpty && fixed == null;
+      final saved = exact ? const <Track>[] : savedMatches(words);
+      final ids = {for (final t in saved) t.videoId};
       setState(() {
-        results = found;
-        corrected = fixed;
-        message = found.isEmpty ? 'No results. Try different words.' : '';
+        results = [...saved, ...found.where((t) => !ids.contains(t.videoId))];
+        corrected = exact || results.isEmpty
+            ? null
+            : "Showing closest results for '$words'"
+                "${fixed == null ? ' from your saved songs' : " (searched '$fixed')"}";
+        message = results.isEmpty ? "Nothing close to '$words' was found. Try fewer words." : '';
       });
     } catch (e) {
       debugPrint(describeError(e));
       if (mounted && mine == searchRequest) {
+        final saved = savedMatches(words);
         setState(() {
           failed = isConnectionError(e);
-          message = describeError(e);
+          results = saved;
+          corrected = saved.isEmpty
+              ? null
+              : "Online search failed. Showing closest results for '$words' from your saved songs";
+          message = saved.isEmpty ? describeError(e) : '';
         });
       }
     } finally {
@@ -930,8 +985,13 @@ class _HomeState extends ConsumerState<Home> {
           if (corrected != null && n == 0) {
             return Padding(
                 padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
-                child: Text('Showing results for: $corrected',
-                    style: TextStyle(color: scheme.onSurfaceVariant)));
+                child: Row(children: [
+                  Expanded(
+                      child: Text(corrected!,
+                          style: TextStyle(color: scheme.onSurfaceVariant))),
+                  if (failed)
+                    TextButton(onPressed: () => search(lastQuery), child: const Text('Retry')),
+                ]));
           }
           final t = results[n - (corrected == null ? 0 : 1)];
           final active = tracks.isNotEmpty && tracks[queue.index].videoId == t.videoId;

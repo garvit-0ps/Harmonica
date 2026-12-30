@@ -99,4 +99,12 @@ void main() {
     await store.add(record(a, size: 99));
     expect(await store.validFile(a), isNull);
   });
+
+  test('prune notices a file deleted while the app is open', () async {
+    await audio('$a.m4a');
+    await store.add(record(a));
+    await File('${store.audioFolder.path}${Platform.pathSeparator}$a.m4a').delete();
+    await store.prune();
+    expect(store.records, isEmpty);
+  });
 }

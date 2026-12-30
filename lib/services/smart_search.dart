@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart'
     show RequestLimitExceededException;
 
+import 'fuzzy.dart';
 import 'youtube_service.dart';
 
 /// True for problems that retrying or reconnecting can fix.
@@ -14,12 +15,14 @@ bool isConnectionError(Object e) =>
     '$e'.contains('ClientException') ||
     '$e'.contains('SocketException');
 
-/// Searches, and if nothing comes back, tries YouTube's suggested spellings.
-/// The second value is the corrected query, when one was used.
+/// Searches, and if nothing comes back, tries a similar recent search, then
+/// YouTube's suggested spellings, then simpler queries. The second value is the
+/// query that was used instead, if any.
 Future<(List<Track>, String?)> smartSearch(
     String words,
     Future<List<Track>> Function(String) search,
-    Future<List<String>> Function(String) suggest) async {
+    Future<List<String>> Function(String) suggest,
+    {List<String> recent = const []}) async {
   Future<List<Track>> attempt(String query) async {
     try {
       return await search(query);
@@ -40,7 +43,15 @@ Future<(List<Track>, String?)> smartSearch(
     ideas = [];
   }
   final wanted = words.trim().toLowerCase();
-  for (final idea in ideas.where((s) => s.trim().toLowerCase() != wanted).take(2)) {
+  bool other(String s) => s.trim().toLowerCase() != wanted;
+  final similar = recent.where((s) => other(s) && similarity(normalize(s), normalize(words)) >= 0.75);
+  final candidates = <String>{
+    ...similar.take(1),
+    ...ideas.where(other).take(2),
+    ...simplerQueries(words),
+  };
+  // A few tries only, so a hopeless query does not keep the spinner going.
+  for (final idea in candidates.take(4)) {
     final found = await attempt(idea);
     if (found.isNotEmpty) return (found, idea);
   }

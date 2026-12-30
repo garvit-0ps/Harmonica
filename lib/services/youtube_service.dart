@@ -83,6 +83,25 @@ class YoutubeService {
   final YoutubeExplode _yt = YoutubeExplode();
   Process? _running;
   int _request = 0;
+  static final _open = <YoutubeService>{};
+  static bool _exiting = false;
+
+  YoutubeService() {
+    _open.add(this);
+  }
+
+  /// For app exit: ends every yt-dlp this app started for playback.
+  static Future<void> stopAll() async {
+    _exiting = true;
+    await Future.wait([
+      for (final service in _open.toList()) service._cancel(),
+    ]);
+  }
+
+  Future<void> _cancel() {
+    _request++;
+    return _stop();
+  }
 
   Future<List<Track>> search(String words) async {
     if (words.trim().isEmpty) return [];
@@ -99,6 +118,7 @@ class YoutubeService {
     if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(videoId)) {
       throw ExtractionException('Invalid video ID.');
     }
+    if (_exiting) throw ExtractionException('The app is closing.');
     final mine = ++_request;
     await _stop();
 
@@ -208,6 +228,7 @@ class YoutubeService {
   }
 
   void close() {
+    _open.remove(this);
     _request++;
     _stop();
     _yt.close();
