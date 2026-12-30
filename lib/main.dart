@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,6 +24,8 @@ import 'services/download_providers.dart';
 import 'services/download_store.dart';
 import 'services/fast_stream.dart';
 import 'services/library_store.dart';
+import 'services/media_controls.dart';
+import 'services/media_controls_windows.dart';
 import 'services/mix_service.dart';
 import 'services/play_queue.dart';
 import 'services/artists.dart';
@@ -130,6 +133,7 @@ class _HomeState extends ConsumerState<Home> {
   final window = MiniWindow();
   late final Crossfader fader;
   late final SleepTimer sleep;
+  late final MediaControls media;
   late final StreamResolver resolver;
 
   /// The stream now playing, and whether its URL had been used before.
@@ -155,7 +159,12 @@ class _HomeState extends ConsumerState<Home> {
         onSwap: swapped);
     sleep = SleepTimer(
         trackLeft: trackLeft, onGain: fader.setGain, onExpire: pauseForSleep);
+    media = MediaControls(defaultTargetPlatform == TargetPlatform.windows
+        ? WindowsMediaBackend()
+        : const NoopMediaBackend());
+    unawaited(media.init(onMediaCommand));
     for (final deck in decks) {
+      deck.playerStateStream.listen((_) => syncMedia(), onError: (Object _) {});
       deck.playbackEventStream.listen((_) {}, onError: (Object e, StackTrace s) {
         debugPrint(describeError(e));
         if (!identical(deck, player)) {
@@ -181,11 +190,54 @@ class _HomeState extends ConsumerState<Home> {
     FocusManager.instance.removeEarlyKeyEventHandler(onKey);
     playCounter?.cancel();
     sleep.dispose();
+    unawaited(media.dispose());
     fader.dispose();
     panelFocus.dispose();
     searchFocus.dispose();
     nowFocus.dispose();
     super.dispose();
+  }
+
+  /// Every change of song or queue goes through setState.
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    syncMedia();
+  }
+
+  bool get soundRunning =>
+      ready && player.playing && player.processingState != ProcessingState.completed;
+
+  /// The only place that tells the operating system what is playing.
+  void syncMedia() {
+    if (!mounted) return;
+    if (tracks.isEmpty || queue.index < 0 || queue.index >= tracks.length) {
+      media.update(MediaState.stopped);
+      return;
+    }
+    final track = tracks[queue.index];
+    media.update(MediaState(
+        status: resolving
+            ? MediaStatus.changing
+            : soundRunning
+                ? MediaStatus.playing
+                : MediaStatus.paused,
+        title: track.title,
+        artist: track.channel,
+        artwork: track.thumbnail,
+        canNext: queue.next != null,
+        canPrevious: queue.previous != null));
+  }
+
+  void onMediaCommand(MediaCommand command) {
+    if (!mounted) return;
+    handleMediaCommand(command,
+        hasTrack: tracks.isNotEmpty,
+        resolving: resolving,
+        playing: soundRunning,
+        toggle: togglePlay,
+        next: () => load(queue.next),
+        previous: () => load(queue.previous));
   }
 
   void focusPanel() {
