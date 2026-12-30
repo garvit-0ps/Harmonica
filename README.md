@@ -1,4 +1,4 @@
-# Harmonia (Alpha)
+# Harmonica (Alpha)
 
 An incomplete prototype that searches YouTube and streams audio only.
 
