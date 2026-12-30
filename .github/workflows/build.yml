@@ -20,6 +20,8 @@ jobs:
           cache: true
       - name: Create Windows project files
         run: flutter create --platforms=windows --project-name harmonia .
+      - name: Add the Windows media controls bridge
+        run: ./tool/add_media_controls.ps1
       - name: Remove template files that do not belong to Harmonia
         run: Remove-Item test/widget_test.dart, analysis_options.yaml -ErrorAction SilentlyContinue
       - name: Set custom Harmonia app icon
