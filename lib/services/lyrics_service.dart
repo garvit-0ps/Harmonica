@@ -28,7 +28,7 @@ class LyricsService {
       baseUrl: 'https://lrclib.net/api',
       connectTimeout: const Duration(seconds: 10),
       receiveTimeout: const Duration(seconds: 15),
-      headers: {'User-Agent': 'Harmonia (https://github.com/garvit-0ps/Harmonica)'}));
+      headers: {'User-Agent': 'Harmonica (https://github.com/garvit-0ps/Harmonica)'}));
   final Map<String, Lyrics> _cache = {};
 
   /// Null means not found. Network problems are thrown.
