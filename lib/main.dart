@@ -86,17 +86,17 @@ Future<void> main() async {
       final light = choice == 'auto' ? ref.watch(themeProvider).light : choice == 'light';
       return light ? Logo.light : Logo.dark;
     }),
-  ], child: const HarmoniaApp()));
+  ], child: const HarmonicaApp()));
 }
 
-class HarmoniaApp extends ConsumerWidget {
-  const HarmoniaApp({super.key});
+class HarmonicaApp extends ConsumerWidget {
+  const HarmonicaApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = ref.watch(themeProvider);
     return MaterialApp(
-      title: 'Harmonia',
+      title: 'Harmonica',
       debugShowCheckedModeBanner: false,
       theme: theme.data,
       themeAnimationDuration: const Duration(milliseconds: 200),
