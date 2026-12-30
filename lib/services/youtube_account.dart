@@ -103,7 +103,7 @@ class YoutubeAccount {
       final answer = request.uri.queryParameters['code'];
       request.response
         ..headers.contentType = ContentType.html
-        ..write('<p>You can close this tab and return to Harmonia.</p>');
+        ..write('<p>You can close this tab and return to Harmonica.</p>');
       await request.response.close();
       if (answer == null) throw StateError('Sign-in was cancelled.');
       code = answer;
