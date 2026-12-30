@@ -134,7 +134,7 @@ class YoutubeSync extends StateNotifier<SyncStatus> {
       _saved['paused'] = _quotaDay();
       _saved['pausedUpload'] = upload;
       message = 'Paused for quota: $_done of at least $_total uploads done. '
-          'It resumes after midnight Pacific time while Harmonia is open, '
+          'It resumes after midnight Pacific time while Harmonica is open, '
           'or the next time you open it.';
     } on SignInNeeded {
       message = 'Your Google sign-in expired. Sign in again; nothing was lost.';
