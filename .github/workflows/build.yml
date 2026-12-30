@@ -1,4 +1,4 @@
-name: Build Harmonia Alpha for Windows
+name: Build Harmonica Alpha for Windows
 
 on:
   push:
@@ -19,12 +19,12 @@ jobs:
           channel: stable
           cache: true
       - name: Create Windows project files
-        run: flutter create --platforms=windows --project-name harmonia .
+        run: flutter create --platforms=windows --project-name harmonica .
       - name: Add the Windows media controls bridge
         run: ./tool/add_media_controls.ps1
-      - name: Remove template files that do not belong to Harmonia
+      - name: Remove template files that do not belong to Harmonica
         run: Remove-Item test/widget_test.dart, analysis_options.yaml -ErrorAction SilentlyContinue
-      - name: Set custom Harmonia app icon
+      - name: Set custom Harmonica app icon
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -77,7 +77,7 @@ jobs:
       - name: Collect the app and its runtime files
         run: |
           $ErrorActionPreference = 'Stop'
-          $out = 'dist/Harmonia'
+          $out = 'dist/Harmonica'
           New-Item -ItemType Directory -Force $out | Out-Null
           Copy-Item build/windows/x64/runner/Release/* $out -Recurse
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
@@ -85,7 +85,7 @@ jobs:
           if (-not $crt) { throw 'Visual C++ runtime files not found' }
           Copy-Item "$($crt.FullName)\*.dll" $out -Force
           Copy-Item README.md, LICENSE, THIRD_PARTY_LICENSES.md, ALPHA_NOTES.txt $out
-          foreach ($f in 'harmonia.exe', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'libmpv*.dll') {
+          foreach ($f in 'harmonica.exe', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'libmpv*.dll') {
             if (-not (Test-Path "$out/$f")) { throw "Missing from package: $f" }
           }
       - name: Add yt-dlp, Deno and their licences
@@ -97,8 +97,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
           $tmp = "$env:RUNNER_TEMP\tools"
-          $bin = 'dist/Harmonia/bin'
-          $lic = 'dist/Harmonia/licenses'
+          $bin = 'dist/Harmonica/bin'
+          $lic = 'dist/Harmonica/licenses'
           New-Item -ItemType Directory -Force $tmp, $bin, $lic | Out-Null
 
           function Get-File {
@@ -163,6 +163,6 @@ jobs:
           $global:LASTEXITCODE = 0
       - uses: actions/upload-artifact@v7
         with:
-          name: Harmonia-Alpha-windows-x64
-          path: dist/Harmonia
+          name: Harmonica-Alpha-windows-x64
+          path: dist/Harmonica
           if-no-files-found: error
