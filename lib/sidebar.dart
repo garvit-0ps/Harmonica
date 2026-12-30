@@ -5,7 +5,7 @@ import 'services/library.dart';
 import 'services/library_store.dart';
 import 'widgets.dart';
 
-enum PageKind { home, search, playlists, collection, genre, artist }
+enum PageKind { home, search, playlists, collection, genre, artist, downloads }
 
 /// Where the main area is. [id] is set for a collection.
 typedef Destination = ({PageKind kind, String? id});
@@ -118,6 +118,11 @@ class Sidebar extends ConsumerWidget {
                   title: 'Playlists',
                   selected: at(PageKind.playlists),
                   onTap: () => onGo(PageKind.playlists)),
+              row(context,
+                  leading: icon(Icons.download_done),
+                  title: 'Downloads',
+                  selected: at(PageKind.downloads),
+                  onTap: () => onGo(PageKind.downloads)),
               collection(library.collection(favoritesId)!),
               collection(library.collection(mostPlayedId)!),
               for (final p in library.playlists) collection(p),

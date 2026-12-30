@@ -12,6 +12,7 @@ import 'artist_page.dart';
 import 'ambient.dart';
 import 'command_palette.dart';
 import 'dock.dart';
+import 'downloads_page.dart';
 import 'genre_page.dart';
 import 'home_page.dart';
 import 'mini_player.dart';
@@ -874,6 +875,8 @@ class _HomeState extends ConsumerState<Home> {
               onPlay: playOne, onGo: go, onSearch: () => go(PageKind.search), bottom: bottom)),
       PageKind.search => resultsPanel(bottom),
       PageKind.playlists => PlaylistsPage(onGo: go, bottom: bottom),
+      PageKind.downloads =>
+        DownloadsPage(onPlayAll: playAll, playingId: playing, bottom: bottom),
       PageKind.collection => CollectionPage(
           key: ValueKey(page.id),
           id: page.id!,
