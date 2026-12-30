@@ -140,6 +140,15 @@ class DownloadManager {
     await task.done.future;
   }
 
+  /// Cancels if running, then forgets the download and deletes its file.
+  Future<void> remove(String videoId) async {
+    if (!isValidVideoId(videoId)) return;
+    await cancel(videoId);
+    await store.remove(videoId);
+    await store.deleteAudio(videoId);
+    _states.remove(videoId);
+  }
+
   Future<void> dispose() async {
     await Future.wait([for (final id in _tasks.keys.toList()) cancel(id)]);
     await _changes.close();
@@ -166,6 +175,7 @@ class DownloadManager {
     final id = track.videoId;
     DownloadState result;
     try {
+      await store.settled; // Startup cleanup must not meet a new download.
       if (await store.validFile(id) != null) {
         result = DownloadState(id, DownloadStatus.completed, progress: 1);
       } else if (store.readOnly) {
@@ -208,6 +218,20 @@ class DownloadManager {
     await store.audioFolder.create(recursive: true);
     await _deletePartials(id);
     if (task.cancelled) return cancelled;
+
+    // Removed while it was playing: the whole file is still there, so keep it.
+    final marker = store.deleteMarker(id);
+    if (await marker.exists()) {
+      await marker.delete();
+      final kept = store.fileFor(id);
+      final size = await kept.exists() ? await kept.length() : 0;
+      if (task.cancelled) return cancelled;
+      if (size > 0) {
+        task.committing = true;
+        await store.add(_record(track, size));
+        return DownloadState(id, DownloadStatus.completed, progress: 1);
+      }
+    }
 
     final partial = File('${store.audioFolder.path}$sep$id.partial.m4a');
     final process = await runner.start(
@@ -273,21 +297,23 @@ class DownloadManager {
 
     final saved = await partial.rename(store.fileFor(id).path);
     try {
-      await store.add(DownloadRecord(
-        videoId: id,
-        title: track.title,
-        channel: track.channel,
-        thumbnail: track.thumbnail,
-        duration: track.duration,
-        sizeBytes: size,
-        downloadedAt: DateTime.now().toUtc(),
-      ));
+      await store.add(_record(track, size));
     } on FileSystemException {
       await saved.delete();
       rethrow;
     }
     return DownloadState(id, DownloadStatus.completed, progress: 1);
   }
+
+  DownloadRecord _record(Track track, int size) => DownloadRecord(
+        videoId: track.videoId,
+        title: track.title,
+        channel: track.channel,
+        thumbnail: track.thumbnail,
+        duration: track.duration,
+        sizeBytes: size,
+        downloadedAt: DateTime.now().toUtc(),
+      );
 
   /// Removes VIDEO_ID.partial.* including yt-dlp's .part and .ytdl files.
   Future<void> _deletePartials(String id) async {

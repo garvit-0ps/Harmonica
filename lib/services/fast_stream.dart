@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
+import 'download_providers.dart';
 import 'stream_resolver.dart';
 import 'youtube_service.dart';
 
@@ -37,7 +38,9 @@ final streamResolverProvider =
     client.close();
     background.close();
   });
+  final downloads = ref.read(downloadStoreProvider);
   return StreamResolver(
+      local: downloads.localUri,
       direct: (id) => _directStream(client, id),
       fallback: (id, quiet) => (quiet ? background : playback).audioUrl(id));
 });

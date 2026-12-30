@@ -4,6 +4,7 @@ import 'package:just_audio/just_audio.dart';
 
 import 'ambient.dart';
 import 'comments_sheet.dart';
+import 'download_button.dart';
 import 'services/library_store.dart';
 import 'services/output_device.dart';
 import 'services/lrc.dart';
@@ -113,6 +114,7 @@ class NowPlayingPanel extends ConsumerWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: scheme.onSurfaceVariant)),
               ])),
+              DownloadButton(track),
               IconButton(
                   tooltip: 'Add to playlist',
                   icon: const Icon(Icons.add_circle_outline),

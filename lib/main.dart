@@ -19,6 +19,8 @@ import 'playlist_page.dart';
 import 'popups.dart';
 import 'search.dart';
 import 'services/crossfade.dart';
+import 'services/download_providers.dart';
+import 'services/download_store.dart';
 import 'services/fast_stream.dart';
 import 'services/library_store.dart';
 import 'services/mix_service.dart';
@@ -63,7 +65,12 @@ Future<void> main() async {
   final history = await loadHistory();
   final settings = await loadSettings();
   final library = await loadLibrary();
+  final downloads = DownloadStore.localData();
+  // Not awaited: the window opens at once, and new downloads wait for this.
+  unawaited(downloads.reconcile().then((_) {},
+      onError: (Object e) => debugPrint('Could not check the downloads: $e')));
   runApp(ProviderScope(overrides: [
+    downloadStoreProvider.overrideWith((ref) => downloads),
     themeProvider.overrideWith((ref) => theme),
     historyProvider.overrideWith((ref) => SearchHistory(history)),
     settingsProvider.overrideWith((ref) => SettingsController(settings)),

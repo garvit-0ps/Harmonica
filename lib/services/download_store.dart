@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 final _videoIdPattern = RegExp(r'^[A-Za-z0-9_-]{11}$');
 final _partialPattern = RegExp(r'^[A-Za-z0-9_-]{11}\.partial\.');
 
+final _markerPattern = RegExp(r'^[A-Za-z0-9_-]{11}\.m4a\.delete$');
+
 bool isValidVideoId(String id) => _videoIdPattern.hasMatch(id);
 
 /// One finished download. The file name always comes from the video ID, so
@@ -67,14 +69,20 @@ class DownloadRecord {
 }
 
 /// The index of downloaded songs, kept in downloads.json.
-class DownloadStore {
+class DownloadStore extends ChangeNotifier {
   DownloadStore(this.root);
 
-  /// The same Harmonia folder that holds playlist covers.
-  factory DownloadStore.appData() {
-    final appData = Platform.environment['APPDATA'];
-    if (appData == null) throw const FileSystemException('APPDATA is not set.');
-    return DownloadStore(Directory('$appData${Platform.pathSeparator}Harmonia'));
+  /// Audio is large, so it stays on this PC rather than in the roaming profile.
+  factory DownloadStore.localData() => DownloadStore(dataFolder(Platform.environment));
+
+  static Directory dataFolder(Map<String, String> environment) {
+    String? set(String name) {
+      final value = environment[name];
+      return value == null || value.isEmpty ? null : value;
+    }
+
+    final base = set('LOCALAPPDATA') ?? set('APPDATA') ?? Directory.systemTemp.path;
+    return Directory('$base${Platform.pathSeparator}Harmonica');
   }
 
   static const version = 1;
@@ -83,6 +91,7 @@ class DownloadStore {
   Map<String, DownloadRecord> _records = {};
   Future<void>? _loading;
   Future<void> _queue = Future.value();
+  Future<int>? _reconciliation;
   bool _readOnly = false;
 
   File get indexFile => File('${root.path}${Platform.pathSeparator}downloads.json');
@@ -140,6 +149,7 @@ class DownloadStore {
       }
     }
     _records = records;
+    notifyListeners();
     if (damaged) await _backUp(bytes);
   }
 
@@ -164,16 +174,52 @@ class DownloadStore {
     return ok ? file : null;
   }
 
+  /// The address of a usable local copy, or null. A stale record is dropped.
+  Future<Uri?> localUri(String videoId) async {
+    await load();
+    final found = _records[videoId];
+    if (found == null) return null;
+    final file = await validFile(videoId);
+    if (file != null) return Uri.file(file.path);
+    if (!_readOnly) {
+      await _change((next) {
+        // Leave it if a new download replaced the record meanwhile.
+        if (identical(next[videoId], found)) next.remove(videoId);
+      });
+    }
+    return null;
+  }
+
+  /// Marks a removed file that Windows would not delete yet.
+  File deleteMarker(String videoId) => File('${fileFor(videoId).path}.delete');
+
+  /// Deletes the audio. A file that is in use (it may be playing) is marked
+  /// and deleted at the next startup.
+  Future<void> deleteAudio(String videoId) async {
+    final file = fileFor(videoId);
+    try {
+      if (await file.exists()) await file.delete();
+    } on FileSystemException {
+      await deleteMarker(videoId).writeAsString('', flush: true);
+    }
+  }
+
   Future<void> add(DownloadRecord record) =>
       _change((next) => next[record.videoId] = record);
 
   /// Removes the record only. The caller decides what happens to the file.
   Future<void> remove(String videoId) => _change((next) => next.remove(videoId));
 
-  /// Call once at startup, before any download begins: drops records whose
-  /// files are gone or changed, and deletes leftover partial files.
-  /// Returns the number of records dropped.
-  Future<int> reconcile() async {
+  /// Call once at startup: drops records whose files are gone or changed, and
+  /// deletes leftover partial and removed files. Returns the number of records
+  /// dropped. Downloads wait for it (see [settled]).
+  Future<int> reconcile() => _reconciliation ??= _reconcile();
+
+  /// Completes when a started [reconcile] has finished, even if it failed.
+  Future<void> get settled =>
+      _reconciliation?.then((_) {}, onError: (Object _) {}) ?? Future.value();
+
+  Future<int> _reconcile() async {
     await load();
     if (_readOnly) return 0;
     final stale = <String>[];
@@ -185,14 +231,26 @@ class DownloadStore {
     }
     try {
       if (await audioFolder.exists()) {
-        await for (final entry in audioFolder.list(followLinks: false)) {
-          if (entry is File && _partialPattern.hasMatch(entry.uri.pathSegments.last)) {
-            await entry.delete();
+        for (final entry in await audioFolder.list(followLinks: false).toList()) {
+          if (entry is! File) continue;
+          final name = entry.uri.pathSegments.last;
+          try {
+            if (_partialPattern.hasMatch(name)) {
+              await entry.delete();
+            } else if (_markerPattern.hasMatch(name)) {
+              final id = name.substring(0, 11);
+              if (!_records.containsKey(id) && await fileFor(id).exists()) {
+                await fileFor(id).delete();
+              }
+              await entry.delete();
+            }
+          } on FileSystemException catch (e) {
+            debugPrint('Could not clear a leftover file: ${e.message}');
           }
         }
       }
     } on FileSystemException catch (e) {
-      debugPrint('Could not clear partial downloads: ${e.message}');
+      debugPrint('Could not clear leftover downloads: ${e.message}');
     }
     return stale.length;
   }
@@ -206,6 +264,7 @@ class DownloadStore {
       edit(next);
       await _write(next);
       _records = next;
+      notifyListeners();
     });
     _queue = run.then((_) {}, onError: (Object _) {});
     return run;

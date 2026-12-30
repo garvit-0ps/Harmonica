@@ -103,6 +103,29 @@ void main() {
     expect(process.arguments.last, 'https://www.youtube.com/watch?v=$id');
   });
 
+  test('remove forgets the record and deletes the file', () async {
+    final result = manager.start(track);
+    final process = await runner.first;
+    process.write('$id.partial.m4a');
+    process.finish(0);
+    await result;
+
+    await manager.remove(id);
+    expect(store.record(id), isNull);
+    expect(await store.fileFor(id).exists(), isFalse);
+    expect(manager.status(id), isNull);
+  });
+
+  test('a marked file is kept when downloaded again', () async {
+    await store.audioFolder.create(recursive: true);
+    await store.fileFor(id).writeAsBytes([1, 2, 3]);
+    await store.deleteMarker(id).create();
+
+    expect((await manager.start(track)).status, DownloadStatus.completed);
+    expect(runner.processes, isEmpty);
+    expect(await store.deleteMarker(id).exists(), isFalse);
+  });
+
   test('duplicate starts share one process', () async {
     final one = manager.start(track);
     final two = manager.start(track);

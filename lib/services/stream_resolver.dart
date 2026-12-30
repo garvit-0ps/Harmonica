@@ -12,7 +12,10 @@ const _capacity = 60;
 /// but handles videos the quick way cannot. Resolved URLs are kept in memory.
 class StreamResolver {
   StreamResolver(
-      {required this.direct, required this.fallback, DateTime Function()? now})
+      {required this.direct,
+      required this.fallback,
+      this.local,
+      DateTime Function()? now})
       : _now = now ?? DateTime.now;
 
   final Future<AudioStream> Function(String videoId) direct;
@@ -20,6 +23,9 @@ class StreamResolver {
   /// [background] lookups must not cancel the one the user is waiting for.
   final Future<AudioStream> Function(String videoId, bool background) fallback;
   final DateTime Function() _now;
+
+  /// The downloaded copy of a video, if there is a usable one.
+  final Future<Uri?> Function(String videoId)? local;
 
   final Map<String, (AudioStream, DateTime)> _cache = {};
   final Map<String, Future<AudioStream>> _pending = {};
@@ -30,6 +36,17 @@ class StreamResolver {
   /// [safe] ignores the cache and the quick lookup.
   Future<AudioStream> resolve(String videoId,
       {bool background = false, bool safe = false}) async {
+    // [safe] also skips the local copy: it is the retry after a failed open.
+    final lookup = local;
+    if (!safe && lookup != null) {
+      try {
+        final file = await lookup(videoId);
+        // Not cached, so a removed or deleted file is noticed next time.
+        if (file != null) return AudioStream(file, const {});
+      } catch (_) {
+        // A broken download index must never stop online playback.
+      }
+    }
     if (!safe) {
       final cached = _cache[videoId];
       if (cached != null && _now().isBefore(cached.$2)) return cached.$1;

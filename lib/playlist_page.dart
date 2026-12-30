@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'download_button.dart';
 import 'services/library.dart';
 import 'services/library_store.dart';
 import 'services/youtube_service.dart';
@@ -189,11 +190,14 @@ class CollectionPage extends ConsumerWidget {
             title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: Text(t.channel, maxLines: 1, overflow: TextOverflow.ellipsis),
             onTap: () => onPlayOne(t),
-            trailing: TrackMenu(t, extra: {
-              if (custom)
-                'Remove from this playlist': () =>
-                    ref.read(libraryProvider.notifier).remove(id, t.videoId),
-            }),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              DownloadedBadge(t.videoId),
+              TrackMenu(t, extra: {
+                if (custom)
+                  'Remove from this playlist': () =>
+                      ref.read(libraryProvider.notifier).remove(id, t.videoId),
+              }),
+            ]),
           );
         });
   }
