@@ -39,7 +39,7 @@ class _AccountSectionState extends ConsumerState<AccountSection> {
             onPressed: s.busy ? null : () => sync.sync(),
             icon: const Icon(Icons.sync),
             label: const Text('Two-way sync')),
-        const Text('Two-way sync uploads your Harmonia playlists as private playlists. '
+        const Text('Two-way sync uploads your Harmonica playlists as private playlists. '
             'Songs removed on one side are removed on the other.'),
         TextButton(onPressed: s.busy ? null : sync.signOut, child: const Text('Sign Out')),
       ] else ...[
