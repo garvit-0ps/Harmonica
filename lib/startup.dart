@@ -95,7 +95,7 @@ class _StartupState extends ConsumerState<Startup> with SingleTickerProviderStat
                 height: side,
                 fit: BoxFit.contain,
                 filterQuality: FilterQuality.high,
-                semanticLabel: 'Harmonia',
+                semanticLabel: 'Harmonica',
                 errorBuilder: (_, __, ___) => const SizedBox.shrink()),
           ),
         );
@@ -114,5 +114,5 @@ class LogoSelector extends ConsumerWidget {
       height: 44,
       fit: BoxFit.contain,
       filterQuality: FilterQuality.medium,
-      semanticLabel: 'Harmonia');
+      semanticLabel: 'Harmonica');
 }
