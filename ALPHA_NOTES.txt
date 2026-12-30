@@ -1,4 +1,4 @@
-Harmonia Alpha: an incomplete prototype for Windows 10/11 (64-bit).
+Harmonica Alpha: an incomplete prototype for Windows 10/11 (64-bit).
 
 Intended features (check them yourself): YouTube search, audio-only streaming,
 play/pause, seek, volume, next/previous, queue, shuffle, repeat.
