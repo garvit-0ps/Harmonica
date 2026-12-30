@@ -3,6 +3,8 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:youtube_explode_dart/youtube_explode_dart.dart'
+    show SortFilters;
 
 import 'search.dart';
 import 'services/artists.dart';
@@ -10,27 +12,56 @@ import 'services/discovery.dart';
 import 'services/genres.dart';
 import 'services/library.dart';
 import 'services/library_store.dart';
+import 'services/mix_service.dart';
 import 'services/recommendations.dart';
+import 'services/song_feed.dart';
 import 'services/youtube_service.dart';
 import 'services/youtube_sync.dart';
 import 'sidebar.dart';
 import 'widgets.dart';
 
-/// Fetched once, and again when the first history appears or on Refresh.
-final homePicksProvider = FutureProvider<List<Track>>((ref) {
+/// Each row keeps loading until refreshed.
+final homePicksProvider = ChangeNotifierProvider<SongFeed>((ref) {
   ref.watch(libraryProvider.select((l) => l.history.isEmpty));
-  return homePicks(ref.read(suggestionClientProvider), ref.read(libraryProvider).history);
+  final client = ref.read(suggestionClientProvider);
+  final history = ref.read(libraryProvider).history;
+  return SongFeed([onceSource(() => homePicks(client, history))]);
 });
 
-final trendingProvider = FutureProvider<(List<Track>, bool)>(
-    (ref) => trendingSongs(ref.read(youtubeSyncProvider.notifier).account, ref.read(suggestionClientProvider)));
+final trendingProvider = ChangeNotifierProvider<SongFeed>((ref) {
+  final account = ref.read(youtubeSyncProvider.notifier).account;
+  final client = ref.read(suggestionClientProvider);
+  return SongFeed([
+    onceSource(() async => (await trendingSongs(account, client)).$1),
+    searchSource(() => client.search.search('trending songs this week')),
+    searchSource(() => client.search.search('top hits ${DateTime.now().year}')),
+  ]);
+});
 
-final newReleasesProvider = FutureProvider<List<Track>>(
-    (ref) => newReleases(ref.read(suggestionClientProvider), allGenres[DateTime.now().day % allGenres.length].query));
+final newReleasesProvider = ChangeNotifierProvider<SongFeed>((ref) {
+  final client = ref.read(suggestionClientProvider);
+  final genre = allGenres[DateTime.now().day % allGenres.length].query;
+  return SongFeed([
+    searchSource(
+        () => client.search.search('$genre new release', filter: SortFilters.uploadDate)),
+    searchSource(() => client.search.search('new songs ${DateTime.now().year}')),
+    searchSource(() => client.search.search('latest $genre')),
+  ]);
+});
 
-final mixesProvider = FutureProvider<List<Track>>((ref) {
+final mixesProvider = ChangeNotifierProvider<SongFeed>((ref) {
   ref.watch(libraryProvider.select((l) => l.history.isEmpty));
-  return mixesForYou(ref.read(libraryProvider).history);
+  final history = ref.read(libraryProvider).history;
+  return SongFeed([
+    for (final seed in history.take(3)) onceSource(() => youtubeMix(seed.videoId)),
+  ]);
+});
+
+/// Older local plays first, then songs related to them.
+final forgottenProvider = ChangeNotifierProvider<SongFeed>((ref) {
+  ref.watch(libraryProvider.select((l) => l.history.length > historyShown));
+  final history = ref.read(libraryProvider).history;
+  return SongFeed([], initial: forgottenFavorites(history));
 });
 
 final topArtistsProvider =
@@ -43,17 +74,32 @@ class Shelf extends StatefulWidget {
       required this.title,
       required this.height,
       required this.children,
-      this.action});
+      this.action,
+      this.onNearEnd});
   final String title;
   final double height;
   final List<Widget> children;
   final Widget? action;
+
+  /// Called when the row is close to running out.
+  final VoidCallback? onNearEnd;
   @override
   State<Shelf> createState() => _ShelfState();
 }
 
 class _ShelfState extends State<Shelf> {
   final controller = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    controller.addListener(nearEnd);
+  }
+
+  void nearEnd() {
+    if (!mounted || !controller.hasClients) return;
+    if (controller.position.extentAfter < 600) widget.onNearEnd?.call();
+  }
 
   @override
   void dispose() {
@@ -63,6 +109,7 @@ class _ShelfState extends State<Shelf> {
 
   void move(double direction) {
     if (!controller.hasClients) return;
+    if (direction > 0) nearEnd();
     final position = controller.position;
     final target = position.pixels + direction * position.viewportDimension * 0.8;
     controller.animateTo(target.clamp(0.0, position.maxScrollExtent),
@@ -72,6 +119,10 @@ class _ShelfState extends State<Shelf> {
   @override
   Widget build(BuildContext context) {
     final action = widget.action;
+    // Also fills a row too short to scroll.
+    if (widget.onNearEnd != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => nearEnd());
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
@@ -207,49 +258,48 @@ class WideCard extends StatelessWidget {
   }
 }
 
-class AsyncShelf<T> extends ConsumerWidget {
-  const AsyncShelf(
+/// A shelf that keeps loading as it is scrolled.
+class FeedShelf extends ConsumerWidget {
+  const FeedShelf(
       {super.key,
       required this.title,
       required this.provider,
       required this.height,
       required this.empty,
-      required this.builder});
+      required this.card});
   final String title;
-  final ProviderBase<AsyncValue<T>> provider;
+  final ChangeNotifierProvider<SongFeed> provider;
   final double height;
   final String empty;
-  final List<Widget> Function(T data) builder;
+  final Widget Function(Track track) card;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final value = ref.watch(provider);
+    final feed = ref.watch(provider);
     return Shelf(
       title: title,
       height: height,
-      action: value.isLoading
-          ? null
-          : IconButton(
-              tooltip: 'Refresh',
-              icon: const Icon(Icons.refresh),
-              onPressed: () => ref.invalidate(provider)),
-      children: value.when(
-        skipLoadingOnRefresh: false,
-        loading: () => const [SizedBox(width: 72, child: Center(child: CircularProgressIndicator()))],
-        error: (_, __) => [
+      action: IconButton(
+          tooltip: 'Refresh',
+          icon: const Icon(Icons.refresh),
+          onPressed: () => ref.invalidate(provider)),
+      // After an error, only Retry loads again.
+      onNearEnd: () {
+        if (!feed.failed) feed.loadMore();
+      },
+      children: [
+        for (final t in feed.songs) card(t),
+        if (feed.loading)
+          const SizedBox(width: 72, child: Center(child: CircularProgressIndicator()))
+        else if (feed.failed)
           SizedBox(
               width: 160,
               child: Center(
                   child: TextButton(
-                      onPressed: () => ref.invalidate(provider), child: const Text('Could not load. Retry'))))
-        ],
-        data: (data) {
-          final children = builder(data);
-          return children.isEmpty
-              ? [SizedBox(width: 220, child: Center(child: Text(empty)))]
-              : children;
-        },
-      ),
+                      onPressed: feed.loadMore, child: const Text('Could not load. Retry'))))
+        else if (feed.songs.isEmpty)
+          SizedBox(width: 220, child: Center(child: Text(empty))),
+      ],
     );
   }
 }
@@ -269,12 +319,14 @@ class GenreCard extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Container(
-            height: 56,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(border: Border(left: BorderSide(color: genre.color, width: 4))),
             alignment: Alignment.centerLeft,
             child: Text(genre.name,
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
           ),
         ),
       );
@@ -352,7 +404,6 @@ class HomePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final library = ref.watch(libraryProvider);
-    final picks = ref.watch(homePicksProvider);
     const artSize = 72.0;
     Widget starter(IconData icon, String title, String subtitle, VoidCallback onTap) => WideCard(
         art: SizedBox(
@@ -374,7 +425,7 @@ class HomePage extends ConsumerWidget {
         });
 
     final again = library.history.take(historyShown).toList();
-    final forgotten = forgottenFavorites(library.history);
+    final hasForgotten = library.history.length > historyShown;
     return ListView(padding: EdgeInsets.only(bottom: bottom), children: [
       if (again.isEmpty)
         Shelf(title: 'Listen Again', height: artSize, children: [
@@ -391,57 +442,42 @@ class HomePage extends ConsumerWidget {
         for (final p in library.playlists) playlistCard(p),
         newPlaylist(),
       ]),
-      Shelf(
+      FeedShelf(
           title: again.isEmpty ? 'Popular Picks' : 'Recommended for You',
+          provider: homePicksProvider,
           height: artSize,
-          action: IconButton(
-              tooltip: 'Refresh',
-              icon: const Icon(Icons.refresh),
-              onPressed: () => ref.invalidate(homePicksProvider)),
-          children: picks.when(
-              skipLoadingOnRefresh: false,
-              skipLoadingOnReload: false,
-              loading: () => const [
-                    SizedBox(width: 72, child: Center(child: CircularProgressIndicator()))
-                  ],
-              error: (_, __) => [
-                    starter(Icons.refresh, 'Could not load songs', 'Click to try again',
-                        () => ref.invalidate(homePicksProvider))
-                  ],
-              data: (songs) => songs.isEmpty
-                  ? [starter(Icons.search, 'Nothing to suggest yet', 'Try a search', onSearch)]
-                  : [
-                      for (final t in songs)
-                        WideCard(
-                            art: Art(t.thumbnail, size: artSize, radius: 0),
-                            title: t.title,
-                            subtitle: t.channel,
-                            trailing: TrackMenu(t),
-                            onTap: () => onPlay(t))
-                    ])),
-      AsyncShelf<(List<Track>, bool)>(
+          empty: 'Nothing to suggest yet.',
+          card: (t) => WideCard(
+              art: Art(t.thumbnail, size: artSize, radius: 0),
+              title: t.title,
+              subtitle: t.channel,
+              trailing: TrackMenu(t),
+              onTap: () => onPlay(t))),
+      FeedShelf(
           title: 'Trending Now',
           provider: trendingProvider,
           height: 216,
           empty: 'Nothing trending right now.',
-          builder: (data) => [for (final t in data.$1) SongCard(t, onPlay: () => onPlay(t))]),
-      AsyncShelf<List<Track>>(
+          card: (t) => SongCard(t, onPlay: () => onPlay(t))),
+      FeedShelf(
           title: 'New Releases',
           provider: newReleasesProvider,
           height: 216,
           empty: 'Nothing new to show right now.',
-          builder: (songs) => [for (final t in songs) SongCard(t, onPlay: () => onPlay(t))]),
-      AsyncShelf<List<Track>>(
+          card: (t) => SongCard(t, onPlay: () => onPlay(t))),
+      FeedShelf(
           title: 'Mixes For You',
           provider: mixesProvider,
           height: 216,
           empty: 'Play a song, then check back for a mix.',
-          builder: (songs) => [for (final t in songs) SongCard(t, onPlay: () => onPlay(t))]),
-      if (forgotten.isNotEmpty)
-        Shelf(
+          card: (t) => SongCard(t, onPlay: () => onPlay(t))),
+      if (hasForgotten)
+        FeedShelf(
             title: 'Forgotten Favourites',
+            provider: forgottenProvider,
             height: 216,
-            children: [for (final t in forgotten) SongCard(t, onPlay: () => onPlay(t))]),
+            empty: 'Nothing here yet.',
+            card: (t) => SongCard(t, onPlay: () => onPlay(t))),
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
         child: Text('Moods & Genres', style: Theme.of(context).textTheme.headlineSmall),
@@ -484,16 +520,20 @@ class HomePage extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(horizontal: 20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Padding(
-              padding: const EdgeInsets.only(top: 12, bottom: 8),
+              padding: const EdgeInsets.only(top: 8, bottom: 6),
               child: Text(heading, style: Theme.of(context).textTheme.titleMedium)),
-          GridView.count(
-            crossAxisCount: 4,
-            crossAxisSpacing: 10,
-            mainAxisSpacing: 10,
+          GridView.builder(
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 180,
+                mainAxisExtent: 40,
+                crossAxisSpacing: 8,
+                mainAxisSpacing: 8),
             shrinkWrap: true,
+            padding: EdgeInsets.zero,
             physics: const NeverScrollableScrollPhysics(),
-            childAspectRatio: 2.6,
-            children: [for (final g in items) GenreCard(g, onTap: () => onGo(PageKind.genre, g.id))],
+            itemCount: items.length,
+            itemBuilder: (_, i) =>
+                GenreCard(items[i], onTap: () => onGo(PageKind.genre, items[i].id)),
           ),
         ]),
       );

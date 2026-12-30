@@ -17,21 +17,26 @@ Future<(List<Track>, bool real)> trendingSongs(YoutubeAccount account, YoutubeEx
   if (account.signedIn) {
     try {
       final body = await account
-          .call('GET', 'videos', {'part': 'snippet,contentDetails', 'chart': 'mostPopular', 'videoCategoryId': '10'});
+          .call('GET', 'videos', {
+        'part': 'snippet,contentDetails',
+        'chart': 'mostPopular',
+        'videoCategoryId': '10',
+        'maxResults': '50'
+      });
       final items = (body['items'] as List? ?? []).whereType<Map>();
       final songs = pickSongs([
         for (final v in items)
           Track('${v['id']}', '${(v['snippet'] as Map)['title']}',
               '${(v['snippet'] as Map)['channelTitle']}', null,
               'https://i.ytimg.com/vi/${v['id']}/mqdefault.jpg')
-      ], const []);
+      ], const [], limit: 50);
       if (songs.isNotEmpty) return (songs, true);
     } catch (e) {
       debugPrint('Trending chart failed: ${e.runtimeType}');
     }
   }
   final found = await client.search.search('trending songs this week').timeout(const Duration(seconds: 20));
-  return (pickSongs(_songs(found), const []), false);
+  return (pickSongs(_songs(found), const [], limit: 50), false);
 }
 
 Future<List<Track>> newReleases(YoutubeExplode client, String genreQuery) async {
