@@ -21,6 +21,7 @@ import 'now_playing.dart';
 import 'playlist_page.dart';
 import 'popups.dart';
 import 'search.dart';
+import 'search_results.dart';
 import 'services/crossfade.dart';
 import 'services/download_providers.dart';
 import 'services/download_store.dart';
@@ -42,6 +43,7 @@ import 'services/youtube_sync.dart';
 import 'settings.dart';
 import 'shortcuts.dart';
 import 'sidebar.dart';
+import 'song_menu.dart';
 import 'startup.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -133,6 +135,7 @@ class _HomeState extends ConsumerState<Home> {
   DateTime? lastRecommendation;
   String? corrected;
   bool mini = false;
+  bool radio = false;
   final window = MiniWindow();
   late final Crossfader fader;
   late final SleepTimer sleep;
@@ -151,6 +154,13 @@ class _HomeState extends ConsumerState<Home> {
   @override
   void initState() {
     super.initState();
+    final actions = ref.read(songActionsProvider);
+    actions.playNext = (t) => enqueue(t, next: true);
+    actions.addToQueue = (t) => enqueue(t);
+    actions.startRadio = startRadio;
+    actions.openArtist = openArtist;
+    actions.blocked = dropBlocked;
+    actions.isRadio = () => radio && tracks.isNotEmpty;
     // Created at startup so that a sync paused for quota can resume.
     ref.read(youtubeSyncProvider);
     final decks = [ref.read(playerProvider), ref.read(sparePlayerProvider)];
@@ -334,6 +344,7 @@ class _HomeState extends ConsumerState<Home> {
   void playAll(List<Track> songs, {bool? shuffle}) {
     if (songs.isEmpty) return;
     queueVersion++;
+    radio = false;
     lastRecommendation = null;
     if (shuffle != null) queue.shuffle = shuffle;
     final first = shuffle == true ? Random().nextInt(songs.length) : 0;
@@ -344,6 +355,63 @@ class _HomeState extends ConsumerState<Home> {
 
   /// A single song gets a queue of its own.
   void playOne(Track track) => playAll([track]);
+
+  void enqueue(Track track, {bool next = false}) {
+    if (tracks.isEmpty) {
+      playOne(track);
+      return;
+    }
+    if (tracks[queue.index].videoId == track.videoId) {
+      showMessage(context, 'Already playing.');
+      return;
+    }
+    // Moved rather than duplicated.
+    final old = tracks.indexWhere((t) => t.videoId == track.videoId);
+    if (old >= 0) removeFromQueue(old);
+    setState(() {
+      tracks = [...tracks, track];
+      if (next) {
+        queue.insertNext();
+      } else {
+        queue.extend(1);
+      }
+    });
+    showMessage(context, next ? 'Playing next.' : 'Added to queue.');
+  }
+
+  Future<void> startRadio(Track track) async {
+    playOne(track);
+    radio = true;
+    final version = queueVersion;
+    try {
+      final found = await youtubeMix(track.videoId);
+      if (!mounted || version != queueVersion) return;
+      final ids = {for (final t in tracks) t.videoId};
+      final blocked = ref.read(blockProvider);
+      final fresh = [
+        for (final t in found)
+          if (!ids.contains(t.videoId) && !isBlocked(blocked, t)) t
+      ];
+      setState(() {
+        tracks = [...tracks, ...fresh];
+        queue.extend(fresh.length);
+      });
+    } catch (e) {
+      debugPrint('No radio: ${e.runtimeType}');
+      if (mounted) showMessage(context, 'Could not start the radio.');
+    }
+  }
+
+  /// Takes blocked songs out of the queue, skipping the current one if needed.
+  void dropBlocked() {
+    final blocked = ref.read(blockProvider);
+    for (var i = tracks.length - 1; i >= 0; i--) {
+      if (isBlocked(blocked, tracks[i])) removeFromQueue(i);
+    }
+    if (tracks.isNotEmpty && isBlocked(blocked, tracks[queue.index])) {
+      queue.next == null || queue.next == queue.index ? stopAll() : load(queue.next);
+    }
+  }
 
   void removeFromQueue(int i) {
     if (i == queue.index || i >= tracks.length) return;
@@ -561,7 +629,10 @@ class _HomeState extends ConsumerState<Home> {
       if (!ref.read(settingsProvider).endless || queue.repeat != Repeat.off) return;
       if (tracks[queue.index].videoId != current.videoId) return;
       final ids = {for (final t in tracks) t.videoId};
-      final fresh = found.where((t) => !ids.contains(t.videoId)).toList();
+      final blocked = ref.read(blockProvider);
+      final fresh = found
+          .where((t) => !ids.contains(t.videoId) && !isBlocked(blocked, t))
+          .toList();
       if (fresh.isEmpty) return;
       setState(() {
         tracks = [...tracks, ...fresh];
@@ -800,11 +871,8 @@ class _HomeState extends ConsumerState<Home> {
                 const LogoSelector(),
                 const SizedBox(width: 16),
                 Expanded(
-                    child: Center(
-                        child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 640),
-                            child: SearchBox(
-                                onSearch: search, onPlay: playOne, focusNode: searchFocus)))),
+                    child: SearchBox(
+                        onSearch: search, onPlay: playOne, focusNode: searchFocus)),
                 const SizedBox(width: 8),
                 const ThemeButton(),
                 IconButton(
@@ -954,16 +1022,6 @@ class _HomeState extends ConsumerState<Home> {
     };
   }
 
-  Widget thumbnail(String url, double width) => ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: Image.network(url,
-            width: width,
-            height: width * 9 / 16,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => SizedBox(
-                width: width, height: width * 9 / 16, child: const Icon(Icons.music_note))),
-      );
-
   Widget resultsPanel(double bottom) {
     if (searching) return const Center(child: CircularProgressIndicator());
     if (message.isNotEmpty) {
@@ -981,46 +1039,24 @@ class _HomeState extends ConsumerState<Home> {
               ])));
     }
     final scheme = Theme.of(context).colorScheme;
-    return ListView.builder(
-        padding: EdgeInsets.fromLTRB(12, 12, 12, bottom),
-        itemCount: results.length + (corrected == null ? 0 : 1),
-        itemBuilder: (_, n) {
-          if (corrected != null && n == 0) {
-            return Padding(
-                padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+    return SearchResults(
+        query: lastQuery,
+        results: results,
+        activeId: tracks.isEmpty ? null : tracks[queue.index].videoId,
+        player: player,
+        bottom: bottom,
+        onPlay: playOne,
+        onArtist: openArtist,
+        header: corrected == null
+            ? null
+            : Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Row(children: [
                   Expanded(
                       child: Text(corrected!,
                           style: TextStyle(color: scheme.onSurfaceVariant))),
                   if (failed)
                     TextButton(onPressed: () => search(lastQuery), child: const Text('Retry')),
-                ]));
-          }
-          final t = results[n - (corrected == null ? 0 : 1)];
-          final active = tracks.isNotEmpty && tracks[queue.index].videoId == t.videoId;
-          final length = t.duration == null ? '' : ' • ${formatTime(t.duration!)}';
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Material(
-              color: active ? scheme.primaryContainer : scheme.surface,
-              borderRadius: BorderRadius.circular(12),
-              clipBehavior: Clip.antiAlias,
-              child: ListTile(
-                leading: thumbnail(t.thumbnail, 88),
-                title: Text(t.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-                subtitle:
-                    Text('${t.channel}$length', maxLines: 1, overflow: TextOverflow.ellipsis),
-                onTap: () => playOne(t),
-                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                  if (active) Icon(Icons.graphic_eq, color: scheme.primary),
-                  TrackMenu(t),
-                ]),
-              ),
-            ),
-          );
-        });
+                ])));
   }
 }
