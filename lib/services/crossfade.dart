@@ -15,6 +15,14 @@ const _shortestFade = Duration(milliseconds: 1500);
 const _shortestTrack = Duration(seconds: 20);
 const _settle = Duration(milliseconds: 1500);
 
+/// The next song is loaded once this much of the current one has played.
+const _preloadAt = 0.8;
+
+/// Without a fade, the next song starts this close to the end.
+const _gaplessLead = Duration(milliseconds: 150);
+
+bool _always() => true;
+
 /// Volumes of the old and new song at [t] (0 to 1), as fractions of the
 /// user's volume. The engine (mpv) cubes the volume, so cube roots give an
 /// equal-power mix.
@@ -33,13 +41,17 @@ class Crossfader {
       required AudioPlayer second,
       required this.resolver,
       required this.upNext,
-      required this.onSwap})
+      required this.onSwap,
+      this.fades = _always})
       : _active = first,
         _spare = second {
     _timer = Timer.periodic(const Duration(milliseconds: 100), (_) => _tick());
   }
 
-  /// The song to blend into, or null when there should be no crossfade.
+  /// False for a gapless hand-over with no overlap.
+  final bool Function() fades;
+
+  /// The song to preload, or null when nothing should follow on.
   final Track? Function() upNext;
 
   /// Called with the new song's ID once it has taken over.
@@ -133,6 +145,22 @@ class Crossfader {
   /// Finishes a running fade at once. Returns false if none was running.
   bool completeNow() {
     if (_stage != _Stage.fading) return false;
+    _handOver();
+    return true;
+  }
+
+  /// Switches to [videoId] at once if it is already loaded.
+  bool take(String videoId) {
+    if (_videoId != videoId || (_stage != _Stage.ready && _stage != _Stage.fading)) {
+      return false;
+    }
+    final state = _spare.processingState;
+    if (state != ProcessingState.ready && state != ProcessingState.buffering) return false;
+    _handOver();
+    return true;
+  }
+
+  void _handOver() {
     final id = _videoId!;
     _generation++;
     _stage = _Stage.idle;
@@ -143,12 +171,12 @@ class Crossfader {
     _active = _spare;
     _spare = old;
     _active.setVolume(_level);
+    _active.play();
     old.setVolume(0);
     old.stop();
     swapped = _stream;
     swappedReused = _reused;
     onSwap(id);
-    return true;
   }
 
   void dispose() {
@@ -174,22 +202,27 @@ class Crossfader {
     if (_stage != _Stage.idle && next.videoId != _videoId) reset();
 
     final total = _active.duration;
-    if (total == null || total < _shortestTrack) return;
-    final remaining = total - _active.position;
+    if (total == null || total <= Duration.zero) return;
+    final position = _active.position;
+    final remaining = total - position;
     final state = _active.processingState;
 
     switch (_stage) {
       case _Stage.idle:
         if (_active.playing &&
             state != ProcessingState.completed &&
-            remaining <= _prepareAhead &&
+            (position >= total * _preloadAt || remaining <= _prepareAhead) &&
             next.videoId != _failedId) {
           _prepare(next);
         }
       case _Stage.preparing:
         break;
       case _Stage.ready:
-        if (_active.playing &&
+        if (!_active.playing) return;
+        if (remaining <= _gaplessLead) {
+          take(next.videoId);
+        } else if (fades() &&
+            total >= _shortestTrack &&
             state == ProcessingState.ready &&
             volume.value > 0 &&
             remaining <= crossfadeDuration &&
