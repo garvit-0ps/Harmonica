@@ -1,6 +1,12 @@
 <div align="center">
 
-# 🎵 Harmonica
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo_dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/logo_light.png">
+  <img alt="Harmonica Logo" src="assets/logo_light.png" width="120">
+</picture>
+
+# Harmonica
 
 **A fast, clean desktop music player for Windows.**  
 Stream seamlessly, explore synced lyrics, manage your queue, and download tracks—all in a sleek glass-inspired interface.
