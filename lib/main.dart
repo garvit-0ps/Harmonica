@@ -989,7 +989,8 @@ class _HomeState extends ConsumerState<Home> {
           onClear: clearQueue),
       onView: (view) => setState(() => nowView = view),
       onCollapse: () => setState(() => nowOpen = false),
-      onSeek: seek));
+      onSeek: seek,
+      sleep: sleep));
 
   Widget pageView(double bottom) {
     final playing = tracks.isEmpty ? null : tracks[queue.index].videoId;
