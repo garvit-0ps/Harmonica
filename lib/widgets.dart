@@ -4,11 +4,11 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'services/library.dart';
 import 'services/library_store.dart';
 import 'services/youtube_service.dart';
+import 'song_menu.dart';
 
 void showMessage(BuildContext context, String text) {
   ScaffoldMessenger.of(context)
@@ -240,29 +240,8 @@ class TrackMenu extends ConsumerWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => PopupMenuButton<VoidCallback>(
-        tooltip: 'More',
-        icon: Icon(Icons.more_vert, size: size),
-        onSelected: (action) => action(),
-        itemBuilder: (_) {
-          final favorite = ref.read(libraryProvider).isFavorite(track.videoId);
-          return [
-            PopupMenuItem(
-                value: () => addToPlaylist(context, ref, track),
-                child: const Text('Add to playlist')),
-            PopupMenuItem(
-                value: () => ref.read(libraryProvider.notifier).toggleFavorite(track),
-                child: Text(favorite ? 'Remove from Favorites' : 'Add to Favorites')),
-            PopupMenuItem(
-                value: () async {
-                  if (!await launchUrl(Uri.parse(track.page)) && context.mounted) {
-                    showMessage(context, 'Could not open ${track.page}');
-                  }
-                },
-                child: const Text('Open on YouTube')),
-            for (final entry in extra.entries)
-              PopupMenuItem(value: entry.value, child: Text(entry.key)),
-          ];
-        },
-      );
+  Widget build(BuildContext context, WidgetRef ref) => IconButton(
+      tooltip: 'More',
+      icon: Icon(Icons.more_vert, size: size),
+      onPressed: () => showSongMenu(context, ref, track, extra));
 }
