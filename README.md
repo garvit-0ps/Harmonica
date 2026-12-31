@@ -6,14 +6,14 @@
 Stream seamlessly, explore synced lyrics, manage your queue, and download tracks—all in a sleek glass-inspired interface.
 
 <p>
-  <a href="https://github.com/YOUR-USERNAME/YOUR-REPO/releases/latest">
+  <a href="https://github.com/garvit-0ps/Harmonica/releases/latest">
     <img src="https://img.shields.io/badge/Download-Windows%2010%2F11-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows">
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows-blue?style=for-the-badge" alt="Platform Windows">
   <img src="https://img.shields.io/badge/Status-Alpha-orange?style=for-the-badge" alt="Alpha">
 </p>
 
-<!-- Tip: Drag a screenshot into your GitHub issue/README editor to get an image link and paste it here! -->
+<!-- Tip: Drag a screenshot into your GitHub README editor to get an image link and paste it here! -->
 <!-- ![Harmonica Preview](link-to-your-screenshot.png) -->
 
 </div>
@@ -34,7 +34,7 @@ Stream seamlessly, explore synced lyrics, manage your queue, and download tracks
 
 ## 📥 How to Download & Install
 
-1. Go to the **[Releases](https://github.com/YOUR-USERNAME/YOUR-REPO/releases)** page on the right side of this repository.
+1. Go to the **[Releases](https://github.com/garvit-0ps/Harmonica/releases)** page on the right side of this repository.
 2. Under the latest version, click the Windows `.zip` file to download it.
 3. Right-click the downloaded `.zip` file and choose **Extract All...**
 4. Open the extracted folder and double-click **`harmonica.exe`** to launch!
@@ -65,7 +65,7 @@ Stream seamlessly, explore synced lyrics, manage your queue, and download tracks
 Yes! Click the **Settings (gear icon)** in the top-right corner to switch between themes, adjust Liquid Glass (`Clear` / `Tinted` / `Off`), or toggle endless playback.
 
 **Found a bug or have an idea?**  
-Open an **[Issue](https://github.com/YOUR-USERNAME/YOUR-REPO/issues)** and describe what happened—screenshots always help!
+Open an **[Issue](https://github.com/garvit-0ps/Harmonica/issues)** and describe what happened—screenshots always help!
 
 ---
 
