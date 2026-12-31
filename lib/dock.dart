@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
-import 'best_part_button.dart';
 import 'services/crossfade.dart';
 import 'services/library_store.dart';
 import 'services/play_queue.dart';
@@ -90,41 +89,6 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
                 'Volume',
                 value == 0 ? Icons.volume_off : Icons.volume_up,
                 () => menu.isOpen ? menu.close() : menu.open())),
-      );
-
-  /// The sleep timer: a countdown while it runs, with presets and Cancel.
-  Widget sleepControl({required bool full, required bool roomy}) => AnimatedBuilder(
-        animation: widget.sleep,
-        builder: (_, __) {
-          final sleep = widget.sleep;
-          if (!roomy && !sleep.active) return const SizedBox.shrink();
-          return MenuAnchor(
-            menuChildren: [
-              for (final (label, time) in sleepPresets)
-                MenuItemButton(onPressed: () => sleep.start(time), child: Text(label)),
-              if (sleep.active)
-                MenuItemButton(
-                    leadingIcon: const Icon(Icons.close, size: 18),
-                    onPressed: sleep.cancel,
-                    child: const Text('Cancel sleep timer')),
-            ],
-            builder: (_, menu, __) {
-              void toggle() => menu.isOpen ? menu.close() : menu.open();
-              if (!sleep.active || !full) {
-                return button(sleep.active ? 'Sleep: ${sleep.label}' : 'Sleep timer',
-                    Icons.bedtime_outlined, toggle,
-                    on: sleep.active);
-              }
-              return TextButton.icon(
-                  style: TextButton.styleFrom(
-                      foregroundColor: ref.watch(settingsProvider).glass ? Colors.white : null,
-                      padding: const EdgeInsets.symmetric(horizontal: 6)),
-                  icon: const Icon(Icons.bedtime, size: 16),
-                  label: Text(sleep.label, style: const TextStyle(fontSize: 12)),
-                  onPressed: toggle);
-            },
-          );
-        },
       );
 
   /// Play state and the seek line both follow the current player.
@@ -238,21 +202,13 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
             divider(),
             Expanded(child: info(muted, settings.glass ? Colors.white : null)),
             divider(),
-            if (roomy) ...[
-              BestPartButton(
-                  track: widget.track,
-                  player: widget.fader.active,
-                  onSeek: widget.onSeek,
-                  enabled: widget.ready,
-                  color: settings.glass ? Colors.white.withValues(alpha: 0.85) : null,
-                  compact: true),
+            if (roomy)
               button(favorite ? 'Remove from Favorites' : 'Add to Favorites',
                   favorite ? Icons.favorite : Icons.favorite_border, like,
                   on: favorite),
-              button('Up Next', Icons.queue_music, widget.onQueue),
-            ],
-            sleepControl(full: full, roomy: roomy),
             volume(),
+            if (full) button('Mini player', Icons.picture_in_picture_alt, widget.onMini),
+            button('Now Playing panel', Icons.view_sidebar_outlined, widget.onOpen),
             if (!full)
               TrackMenu(widget.track, extra: {
                 if (widget.queue.shuffle)
@@ -260,10 +216,8 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
                 else
                   'Turn shuffle on': widget.onShuffle,
                 'Change repeat (${repeat.name})': widget.onRepeat,
-                if (!roomy) 'Up Next': widget.onQueue,
                 'Mini player': widget.onMini,
               }),
-            if (full) button('Mini player', Icons.picture_in_picture_alt, widget.onMini),
             button('Stop and clear', Icons.close, widget.onClose),
           ]),
         );
