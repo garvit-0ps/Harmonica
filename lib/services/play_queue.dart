@@ -24,6 +24,14 @@ class PlayQueue {
     _length += count;
   }
 
+  /// Adds one track, to be played right after the current one.
+  void insertNext() {
+    extend(1);
+    final added = _length - 1;
+    _order.remove(added);
+    _order.insert(_order.indexOf(index) + 1, added);
+  }
+
   /// Forgets the track at [position], which must not be the current one.
   void removeAt(int position) {
     if (position == index || position < 0 || position >= _length) return;
