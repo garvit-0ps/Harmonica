@@ -6,10 +6,10 @@
 Stream seamlessly, explore synced lyrics, manage your queue, and download tracks—all in a sleek glass-inspired interface.
 
 <p>
-  <a href="https://github.com/garvit-0ps/Harmonica/releases/latest">
-    <img src="https://img.shields.io/badge/Download-Windows%2010%2F11-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows">
+  <a href="https://github.com/garvit-0ps/Harmonica/releases/latest/download/Harmonica-Alpha-windows-x64.zip">
+    <img src="https://img.shields.io/badge/Download-Harmonica%20v0.1.0%20Alpha-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download Harmonica">
   </a>
-  <img src="https://img.shields.io/badge/Platform-Windows-blue?style=for-the-badge" alt="Platform Windows">
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-blue?style=for-the-badge" alt="Platform Windows">
   <img src="https://img.shields.io/badge/Status-Alpha-orange?style=for-the-badge" alt="Alpha">
 </p>
 
@@ -34,13 +34,22 @@ Stream seamlessly, explore synced lyrics, manage your queue, and download tracks
 
 ## 📥 How to Download & Install
 
-1. Go to the **[Releases](https://github.com/garvit-0ps/Harmonica/releases)** page on the right side of this repository.
-2. Under the latest version, click the Windows `.zip` file to download it.
-3. Right-click the downloaded `.zip` file and choose **Extract All...**
-4. Open the extracted folder and double-click **`harmonica.exe`** to launch!
+1. Click the blue **Download Harmonica** button above (or visit the **[Releases](https://github.com/garvit-0ps/Harmonica/releases)** page).
+2. Right-click the downloaded **`Harmonica-Alpha-windows-x64.zip`** file and choose **Extract All...**
+3. Open the extracted folder and double-click **`harmonica.exe`** to launch!
 
 > **Seeing a blue "Windows protected your PC" message?**  
 > That's normal for new independent apps that aren't paid-signed yet. Click **More info** → **Run anyway**.
+
+---
+
+## 🔐 Google Login / "Unverified App" Notice
+
+When connecting your Google / YouTube account to sync playlists, you may see a warning screen saying **"Google hasn't verified this app."**
+
+- **Why is this happening?** Harmonica is an independent, open-source project still in Alpha. Google's official verification process for OAuth apps takes time and review, and it hasn't been completed yet.
+- **Is it safe?** Yes. Harmonica does not store your Google password or send your personal data to any third-party servers—it only uses Google's official sign-in flow locally on your PC to read and sync your YouTube playlists.
+- **How to continue:** On the warning screen, click **Advanced** → **Go to Harmonica (unsafe)** to finish signing in. You can also view the app's privacy details in **[PRIVACY.md](PRIVACY.md)** or inspect the source code right here on GitHub.
 
 ---
 
