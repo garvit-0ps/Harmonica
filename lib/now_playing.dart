@@ -60,33 +60,30 @@ class NowPlayingPanel extends ConsumerWidget {
     final collapse = IconButton(
         tooltip: 'Close panel',
         style: IconButton.styleFrom(
-            backgroundColor: Colors.black45,
-            foregroundColor: Colors.white,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+            backgroundColor: Colors.black45, foregroundColor: Colors.white),
         icon: const Icon(Icons.chevron_right),
         onPressed: onCollapse);
 
-    Widget body(Color color) {
+    Widget body() {
       if (view == NowView.art) {
         return Stack(fit: StackFit.expand, children: [
-          // The large image does not exist for every video.
-          Image.network('https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg',
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => Art(track.thumbnail, radius: 0)),
-          DecoratedBox(
-              decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: const [0.5, 0.8, 1],
-                      colors: [color.withValues(alpha: 0), color.withValues(alpha: 0.6), color]))),
-          Positioned(top: 8, left: 8, child: collapse),
+          Center(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              // The large image does not exist for every video.
+              child: Image.network(
+                  'https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg',
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => AspectRatio(
+                      aspectRatio: 16 / 9, child: Art(track.thumbnail, radius: 12))),
+            ),
+          ),
+          Positioned(top: 12, left: 12, child: collapse),
         ]);
       }
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(
-            padding: const EdgeInsets.all(8),
-            child: Align(alignment: Alignment.centerLeft, child: collapse)),
+        Align(alignment: Alignment.centerLeft, child: collapse),
+        const SizedBox(height: 8),
         Expanded(
             child: showQueue
                 ? queueView
@@ -106,6 +103,75 @@ class NowPlayingPanel extends ConsumerWidget {
       ]);
     }
 
+    final info = Row(children: [
+      Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(track.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Text(track.channel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, color: Colors.white70)),
+      ])),
+      const SizedBox(width: 16),
+      IconButtonTheme(
+        data: IconButtonThemeData(
+            style: IconButton.styleFrom(
+                minimumSize: const Size.square(36),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          IconButton(
+              tooltip: 'Add to playlist',
+              icon: const Icon(Icons.add),
+              onPressed: () => addToPlaylist(context, ref, track)),
+          const SizedBox(width: 12),
+          IconButton(
+              tooltip: favorite ? 'Remove from Favorites' : 'Add to Favorites',
+              color: favorite ? scheme.primary : null,
+              icon: Icon(favorite ? Icons.favorite : Icons.favorite_border),
+              onPressed: () => ref.read(libraryProvider.notifier).toggleFavorite(track)),
+          const SizedBox(width: 12),
+          TrackMenu(track, extra: {'Comments': () => showComments(context, track)}),
+        ]),
+      ),
+    ]);
+
+    final controls = Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+      BestPartButton(track: track, player: player, onSeek: onSeek, compact: true),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(28)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          const Tooltip(
+              message: 'Audio output',
+              child: SizedBox.square(
+                  dimension: 40, child: Icon(Icons.headphones, size: 20))),
+          if (sleep != null) ...[const SizedBox(width: 8), _SleepButton(sleep!)],
+          const SizedBox(width: 8),
+          IconButton(
+              tooltip: available ? 'Lyrics' : 'Lyrics not available',
+              color: showLyrics
+                  ? scheme.primary
+                  : available
+                      ? null
+                      : Colors.white38,
+              icon: const Icon(Icons.lyrics_outlined, size: 20),
+              onPressed: () => onView(showLyrics ? NowView.art : NowView.lyrics)),
+        ]),
+      ),
+      IconButton(
+          tooltip: 'Up Next',
+          color: showQueue ? scheme.primary : null,
+          icon: const Icon(Icons.queue_music),
+          onPressed: () => onView(showQueue ? NowView.art : NowView.queue)),
+    ]);
+
     return Theme(
       data: theme,
       child: TweenAnimationBuilder<Color?>(
@@ -117,82 +183,30 @@ class NowPlayingPanel extends ConsumerWidget {
             color: color,
             clipBehavior: Clip.antiAlias,
             borderRadius: BorderRadius.circular(16),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Expanded(child: body(color)),
-              if (!showQueue)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 4, 0),
-                  child: Row(children: [
-                    Expanded(
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(track.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                      Text(track.channel,
+            child: Ink(
+              decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [color, Color.lerp(color, Colors.black, 0.5)!])),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Expanded(child: body()),
+                  if (!showQueue) ...[const SizedBox(height: 18), info],
+                  const SizedBox(height: 22),
+                  controls,
+                  const SizedBox(height: 8),
+                  FutureBuilder<String>(
+                      future: outputDeviceName(player),
+                      builder: (_, snapshot) => Text(snapshot.data ?? 'System default',
+                          textAlign: TextAlign.center,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white70)),
-                    ])),
-                    IconButton(
-                        tooltip: 'Add to playlist',
-                        icon: const Icon(Icons.add),
-                        onPressed: () => addToPlaylist(context, ref, track)),
-                    IconButton(
-                        tooltip: favorite ? 'Remove from Favorites' : 'Add to Favorites',
-                        color: favorite ? scheme.primary : null,
-                        icon: Icon(favorite ? Icons.favorite : Icons.favorite_border),
-                        onPressed: () =>
-                            ref.read(libraryProvider.notifier).toggleFavorite(track)),
-                    TrackMenu(track, extra: {'Comments': () => showComments(context, track)}),
-                  ]),
-                ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-                child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                  BestPartButton(track: track, player: player, onSeek: onSeek, compact: true),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(24)),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      const Tooltip(
-                          message: 'Audio output',
-                          child: Padding(
-                              padding: EdgeInsets.all(10),
-                              child: Icon(Icons.headphones, size: 20))),
-                      if (sleep != null) _SleepButton(sleep!),
-                      IconButton(
-                          tooltip: available ? 'Lyrics' : 'Lyrics not available',
-                          color: showLyrics
-                              ? scheme.primary
-                              : available
-                                  ? null
-                                  : Colors.white38,
-                          icon: const Icon(Icons.lyrics_outlined, size: 20),
-                          onPressed: () =>
-                              onView(showLyrics ? NowView.art : NowView.lyrics)),
-                    ]),
-                  ),
-                  IconButton(
-                      tooltip: 'Up Next',
-                      color: showQueue ? scheme.primary : null,
-                      icon: const Icon(Icons.queue_music),
-                      onPressed: () => onView(showQueue ? NowView.art : NowView.queue)),
+                          style: const TextStyle(fontSize: 11, color: Colors.white54))),
                 ]),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-                child: FutureBuilder<String>(
-                    future: outputDeviceName(player),
-                    builder: (_, snapshot) => Text(snapshot.data ?? 'System default',
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11, color: Colors.white60))),
-              ),
-            ]),
+            ),
           );
         },
       ),
