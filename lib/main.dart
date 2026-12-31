@@ -67,12 +67,17 @@ final sparePlayerProvider = Provider((ref) {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  JustAudioMediaKit.ensureInitialized();
-  final logo = await loadLogo();
-  final theme = await loadTheme(lightLogo: logo == Logo.light);
-  final history = await loadHistory();
-  final settings = await loadSettings();
-  final library = await loadLibrary();
+  // Loads libmpv after the splash is on screen. Players are only created
+  // by Home, which appears after the splash.
+  WidgetsBinding.instance
+      .addPostFrameCallback((_) => JustAudioMediaKit.ensureInitialized());
+  // Read together. The theme still follows the old logo choice.
+  final (theme, history, settings, library) = await (
+    loadLogo().then((logo) => loadTheme(lightLogo: logo == Logo.light)),
+    loadHistory(),
+    loadSettings(),
+    loadLibrary(),
+  ).wait;
   final downloads = DownloadStore.localData();
   // Not awaited: the window opens at once, and new downloads wait for this.
   unawaited(downloads.reconcile().then((_) {},
@@ -161,8 +166,10 @@ class _HomeState extends ConsumerState<Home> {
     actions.openArtist = openArtist;
     actions.blocked = dropBlocked;
     actions.isRadio = () => radio && tracks.isNotEmpty;
-    // Created at startup so that a sync paused for quota can resume.
-    ref.read(youtubeSyncProvider);
+    // Still created at startup, so a sync paused for quota can resume.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(youtubeSyncProvider);
+    });
     final decks = [ref.read(playerProvider), ref.read(sparePlayerProvider)];
     resolver = ref.read(streamResolverProvider(ref.read(youtubeProvider)));
     fader = Crossfader(
