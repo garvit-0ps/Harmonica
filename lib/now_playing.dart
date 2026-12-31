@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
 import 'ambient.dart';
+import 'best_part_button.dart';
 import 'comments_sheet.dart';
 import 'download_button.dart';
 import 'services/library_store.dart';
@@ -139,6 +140,7 @@ class NowPlayingPanel extends ConsumerWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)))),
+            BestPartButton(track: track, player: player, onSeek: onSeek),
             IconButton(
                 tooltip: available ? 'Lyrics' : 'Lyrics not available',
                 isSelected: showLyrics,

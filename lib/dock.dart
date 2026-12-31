@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
+import 'best_part_button.dart';
 import 'services/crossfade.dart';
 import 'services/library_store.dart';
 import 'services/play_queue.dart';
@@ -238,6 +239,13 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
             Expanded(child: info(muted, settings.glass ? Colors.white : null)),
             divider(),
             if (roomy) ...[
+              BestPartButton(
+                  track: widget.track,
+                  player: widget.fader.active,
+                  onSeek: widget.onSeek,
+                  enabled: widget.ready,
+                  color: settings.glass ? Colors.white.withValues(alpha: 0.85) : null,
+                  compact: true),
               button(favorite ? 'Remove from Favorites' : 'Add to Favorites',
                   favorite ? Icons.favorite : Icons.favorite_border, like,
                   on: favorite),

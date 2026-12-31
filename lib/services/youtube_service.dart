@@ -113,8 +113,14 @@ class YoutubeService {
     ];
   }
 
+  /// The playable stream, found by yt-dlp.
+  Future<AudioStream> audioUrl(String videoId) async => _parse(await _dump(videoId));
+
+  /// Everything yt-dlp knows about a video, including chapters and heatmap.
+  Future<Map<dynamic, dynamic>> info(String videoId) async => _decode(await _dump(videoId));
+
   /// Runs the bundled yt-dlp. A newer request stops the older one.
-  Future<AudioStream> audioUrl(String videoId) async {
+  Future<String> _dump(String videoId) async {
     if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(videoId)) {
       throw ExtractionException('Invalid video ID.');
     }
@@ -174,7 +180,7 @@ class YoutubeService {
         throw ExtractionException(
             'yt-dlp exit code $code. ${_clean(lines.isEmpty ? errors : lines)}');
       }
-      return _parse(output);
+      return output;
     } on TimeoutException {
       out.ignore();
       err.ignore();
@@ -185,7 +191,7 @@ class YoutubeService {
     }
   }
 
-  AudioStream _parse(String output) {
+  Map<dynamic, dynamic> _decode(String output) {
     Object? data;
     try {
       data = jsonDecode(output);
@@ -193,6 +199,11 @@ class YoutubeService {
       throw ExtractionException('yt-dlp returned invalid JSON.');
     }
     if (data is! Map) throw ExtractionException('yt-dlp returned unexpected data.');
+    return data;
+  }
+
+  AudioStream _parse(String output) {
+    final data = _decode(output);
     var format = data;
     final downloads = data['requested_downloads'];
     if (format['url'] is! String && downloads is List && downloads.isNotEmpty) {
