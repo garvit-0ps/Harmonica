@@ -17,6 +17,7 @@ import 'downloads_page.dart';
 import 'genre_page.dart';
 import 'home_page.dart';
 import 'mini_player.dart';
+import 'mobile_layout.dart';
 import 'now_playing.dart';
 import 'playlist_page.dart';
 import 'popups.dart';
@@ -31,6 +32,7 @@ import 'services/library_store.dart';
 import 'services/media_controls.dart';
 import 'services/media_controls_windows.dart';
 import 'services/mix_service.dart';
+import 'services/platform_support.dart';
 import 'services/play_queue.dart';
 import 'services/artists.dart';
 import 'services/recommendations.dart';
@@ -47,9 +49,6 @@ import 'song_menu.dart';
 import 'startup.dart';
 import 'theme.dart';
 import 'widgets.dart';
-
-import 'mobile_layout.dart';
-import 'services/platform_support.dart';
 
 final youtubeProvider = Provider((ref) {
   final service = YoutubeService();
@@ -863,6 +862,52 @@ class _HomeState extends ConsumerState<Home> {
             window.restore(View.of(context).devicePixelRatio);
             setState(() => mini = false);
           });
+    }
+    if (isAndroid) {
+      return MobileShell(
+        page: page,
+        onGo: go,
+        onSettings: toggleSettings,
+        onBack: closePanel,
+        content: (bottom) => page.kind == PageKind.search
+            ? Column(children: [
+                Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: SearchBox(
+                        onSearch: search, onPlay: playOne, focusNode: searchFocus)),
+                Expanded(child: resultsPanel(bottom)),
+              ])
+            : pageView(bottom),
+        overlay: settingsOpen
+            ? Column(children: [
+                Row(children: [
+                  BackButton(onPressed: closePanel),
+                  const Expanded(child: Text('Settings')),
+                  const ThemeButton(),
+                ]),
+                const Expanded(child: SettingsView()),
+              ])
+            : nowOpen && track != null
+                ? nowPanel(track)
+                : null,
+        miniPlayer: track == null
+            ? null
+            : MobileMiniPlayer(
+                track: track,
+                player: player,
+                busy: resolving,
+                onPrevious: queue.previous == null ? null : () => load(queue.previous),
+                onPlay: togglePlay,
+                onNext: queue.next == null ? null : () => load(queue.next),
+                onOpen: () => openNow(NowView.art),
+                menu: TrackMenu(track, extra: {
+                  'Queue': () => openNow(NowView.queue),
+                  'Shuffle on / off': toggleShuffle,
+                  'Change repeat': cycleRepeat,
+                  'Stop and clear': stopAll,
+                }),
+              ),
+      );
     }
     return Scaffold(
       // Keeps clear of the phone's status and navigation bars; no effect on Windows.
