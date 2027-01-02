@@ -165,24 +165,84 @@ class GlassSurface extends ConsumerWidget {
         : scheme.surfaceContainerHigh;
     // Popups stay more opaque so long text remains readable.
     final alpha = popup ? 0.9 : (settings.tinted ? 0.72 : 0.45);
-    final material = Material(
-      color: settings.glass ? base.withValues(alpha: alpha) : scheme.surfaceContainerHigh,
-      elevation: settings.glass ? 0 : 3,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-          borderRadius: radius,
-          side: BorderSide(
-              color: settings.glass
-                  ? scheme.onSurface.withValues(alpha: 0.18)
-                  : scheme.outlineVariant)),
-      child: child,
-    );
-    if (!settings.glass) return material;
-    return ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18), child: material),
+    if (!settings.glass) {
+      return Material(
+        color: scheme.surfaceContainerHigh,
+        elevation: 3,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+            borderRadius: radius, side: BorderSide(color: scheme.outlineVariant)),
+        child: child,
+      );
+    }
+    return GlassFinish(
+      radius: radius,
+      blurSigma: 18,
+      fillColor: base.withValues(alpha: alpha),
+      child: Material(
+        color: Colors.transparent,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        child: child,
+      ),
     );
   }
+}
+
+/// The shared liquid-glass finish: a blurred, tinted backdrop with a faint
+/// all-round border and a soft highlight along the top, as if light were
+/// glancing off curved glass. Used by GlassSurface, DockGlass and any
+/// selected/active pill that should look like glass instead of a flat fill.
+class GlassFinish extends StatelessWidget {
+  const GlassFinish(
+      {super.key,
+      required this.radius,
+      required this.blurSigma,
+      required this.fillColor,
+      required this.child});
+  final BorderRadius radius;
+  final double blurSigma;
+  final Color fillColor;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+          child: Stack(children: [
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: fillColor,
+                  borderRadius: radius,
+                ),
+              ),
+            ),
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: radius,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.16),
+                    width: 1,
+                  ),
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.white.withValues(alpha: 0.16),
+                      Colors.transparent,
+                    ],
+                    stops: const [0.0, 0.55],
+                  ),
+                ),
+              ),
+            ),
+            child,
+          ]),
+        ),
+      );
 }
 
 class SettingsView extends ConsumerWidget {
