@@ -48,6 +48,9 @@ import 'startup.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
+import 'mobile_layout.dart';
+import 'services/platform_support.dart';
+
 final youtubeProvider = Provider((ref) {
   final service = YoutubeService();
   ref.onDispose(service.close);
