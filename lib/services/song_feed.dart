@@ -59,7 +59,7 @@ class SongFeed extends ChangeNotifier {
         break;
       }
       try {
-        final page = await _sources[_source]().timeout(const Duration(seconds: 30));
+        final page = await _sources[_source]().timeout(const Duration(seconds: 20));
         _errors = 0;
         if (page == null) {
           _source++;
@@ -78,12 +78,18 @@ class SongFeed extends ChangeNotifier {
           _emptyPages = 0;
         }
       } catch (e) {
-        debugPrint('Feed page failed: ${e.runtimeType}');
-        if (++_errors >= 2) {
-          _source++;
-          _errors = 0;
-          _emptyPages = 0;
+        debugPrint('Feed source $_source failed: ${e.runtimeType}');
+        // A cold start often fails once: wait a moment and try again.
+        if (++_errors < 3) {
+          await Future<void>.delayed(Duration(seconds: _errors == 1 ? 1 : 3));
+          continue;
         }
+        _errors = 0;
+        _emptyPages = 0;
+        _source++;
+        if (_source < _sources.length) continue;
+        // Everything failed. Retry starts over if there is nothing to show.
+        if (songs.isEmpty) _source = 0;
         failed = true;
         break;
       }
