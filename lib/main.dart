@@ -1073,6 +1073,7 @@ class _HomeState extends ConsumerState<Home> {
           onPlayAll: (songs, {required shuffle}) => playAll(songs, shuffle: shuffle),
           onGo: go,
           playingId: playing,
+          player: player,
           bottom: bottom),
       PageKind.genre =>
         GenrePage(key: ValueKey(page.id), id: page.id!, onPlay: playOne, bottom: bottom),
