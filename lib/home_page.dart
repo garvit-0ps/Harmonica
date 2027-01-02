@@ -13,6 +13,7 @@ import 'services/genres.dart';
 import 'services/library.dart';
 import 'services/library_store.dart';
 import 'services/mix_service.dart';
+import 'services/platform_support.dart';
 import 'services/recommendations.dart';
 import 'services/song_feed.dart';
 import 'services/youtube_service.dart';
@@ -225,6 +226,31 @@ class WideCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final menu = trailing;
+    if (isAndroid) {
+      return SizedBox(
+        width: 160,
+        child: InkWell(
+          onTap: onTap,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Stack(children: [
+              ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: ColoredBox(color: scheme.surfaceContainerHigh, child: art)),
+              if (menu != null) Positioned(right: 0, top: 0, child: menu),
+            ]),
+            const SizedBox(height: 8),
+            Text(title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+            Text(subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+          ]),
+        ),
+      );
+    }
     return SizedBox(
       width: 260,
       child: Material(
@@ -404,7 +430,8 @@ class HomePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final library = ref.watch(libraryProvider);
-    const artSize = 72.0;
+    final artSize = isAndroid ? 160.0 : 72.0;
+    final rowHeight = isAndroid ? 216.0 : 72.0;
     Widget starter(IconData icon, String title, String subtitle, VoidCallback onTap) => WideCard(
         art: SizedBox(
             width: artSize,
@@ -428,7 +455,7 @@ class HomePage extends ConsumerWidget {
     final hasForgotten = library.history.length > historyShown;
     return ListView(padding: EdgeInsets.only(bottom: bottom), children: [
       if (again.isEmpty)
-        Shelf(title: 'Listen Again', height: artSize, children: [
+        Shelf(title: 'Listen Again', height: rowHeight, children: [
           starter(Icons.search, 'Find your first song', 'Songs you play appear here', onSearch),
         ])
       else
@@ -436,7 +463,7 @@ class HomePage extends ConsumerWidget {
             title: 'Listen Again',
             height: 216,
             children: [for (final t in again) SongCard(t, onPlay: () => onPlay(t))]),
-      Shelf(title: 'From Your Library', height: artSize, children: [
+      Shelf(title: 'From Your Library', height: rowHeight, children: [
         playlistCard(library.collection(favoritesId)!),
         playlistCard(library.collection(mostPlayedId)!),
         for (final p in library.playlists) playlistCard(p),
@@ -445,7 +472,7 @@ class HomePage extends ConsumerWidget {
       FeedShelf(
           title: again.isEmpty ? 'Popular Picks' : 'Recommended for You',
           provider: homePicksProvider,
-          height: artSize,
+          height: rowHeight,
           empty: 'Nothing to suggest yet.',
           card: (t) => WideCard(
               art: Art(t.thumbnail, size: artSize, radius: 0),
@@ -478,13 +505,15 @@ class HomePage extends ConsumerWidget {
             height: 216,
             empty: 'Nothing here yet.',
             card: (t) => SongCard(t, onPlay: () => onPlay(t))),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
-        child: Text('Moods & Genres', style: Theme.of(context).textTheme.headlineSmall),
-      ),
-      moodGrid(context, 'For you', forYou),
-      moodGrid(context, 'Moods & moments', moods),
-      moodGrid(context, 'Genres', genres),
+      if (!isAndroid) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
+          child: Text('Moods & Genres', style: Theme.of(context).textTheme.headlineSmall),
+        ),
+        moodGrid(context, 'For you', forYou),
+        moodGrid(context, 'Moods & moments', moods),
+        moodGrid(context, 'Genres', genres),
+      ],
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
         child: Text('Top Artists', style: Theme.of(context).textTheme.headlineSmall),
@@ -500,10 +529,10 @@ class HomePage extends ConsumerWidget {
             data: (list) => list.isEmpty
                 ? const Text('No artists to show right now.')
                 : GridView.count(
-                    crossAxisCount: 3,
+                    crossAxisCount: isAndroid ? 1 : 3,
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
-                    childAspectRatio: 4,
+                    childAspectRatio: isAndroid ? 5 : 4,
                     children: [
                       for (var i = 0; i < list.length; i++)
                         ArtistTile(list[i], i + 1, onTap: () => onGo(PageKind.artist, '${list[i].channelId}|${list[i].name}|${list[i].subscribers}|${list[i].avatar}'))
