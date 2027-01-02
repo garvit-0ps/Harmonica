@@ -7,7 +7,7 @@ import 'widgets.dart';
 import 'services/platform_support.dart';
 import 'settings.dart';
 
-enum PageKind { home, search, playlists, collection, genre, artist, downloads }
+enum PageKind { home, search, playlists, collection, genre, artist, downloads, mix, analytics }
 
 /// Where the main area is. [id] is set for a collection.
 typedef Destination = ({PageKind kind, String? id});
@@ -103,6 +103,16 @@ class Sidebar extends ConsumerWidget {
             title: 'Search',
             selected: at(PageKind.search),
             onTap: () => onGo(PageKind.search)),
+        row(context,
+            leading: icon(Icons.radio),
+            title: 'Mix',
+            selected: at(PageKind.mix),
+            onTap: () => onGo(PageKind.mix)),
+        row(context,
+            leading: icon(Icons.bar_chart),
+            title: 'Analytics',
+            selected: at(PageKind.analytics),
+            onTap: () => onGo(PageKind.analytics)),
         const Divider(height: 17),
         Material(
           color: scheme.surface,
