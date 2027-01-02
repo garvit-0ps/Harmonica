@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
@@ -249,23 +247,15 @@ class DockGlass extends ConsumerWidget {
         child: child,
       );
     }
-    // Tinted leans on the theme's own dark fill; Clear stays closer to transparent
-    // and blurs a touch more so the controls stay readable over busy artwork.
+    // Tinted leans on a dark fill; Clear stays closer to transparent and
+    // blurs a touch more so the controls stay readable over busy artwork.
     final fillAlpha = settings.tinted ? 0.55 : 0.22;
     final blurSigma = settings.tinted ? 16.0 : 24.0;
-    return ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: radius,
-            color: Colors.black.withValues(alpha: fillAlpha),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.14), width: 1),
-          ),
-          child: child,
-        ),
-      ),
+    return GlassFinish(
+      radius: radius,
+      blurSigma: blurSigma,
+      fillColor: Colors.black.withValues(alpha: fillAlpha),
+      child: child,
     );
   }
 }
