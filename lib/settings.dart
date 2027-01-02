@@ -8,7 +8,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'account_section.dart';
 import 'eq_section.dart';
 import 'services/equalizer.dart';
+import 'services/library_store.dart';
 import 'services/platform_support.dart';
+import 'services/playlist_importer.dart';
 
 class AppSettings {
   const AppSettings(
@@ -196,6 +198,15 @@ class SettingsView extends ConsumerWidget {
     return ListView(padding: const EdgeInsets.all(16), children: [
       const AccountSection(),
       const Divider(),
+      ListTile(
+          leading: const Icon(Icons.playlist_add),
+          title: const Text('Import Playlist'),
+          subtitle: const Text('YouTube, YouTube Music, EchoMusic or Spotify link'),
+          onTap: () => showDialog<void>(
+              context: context,
+              barrierDismissible: false,
+              builder: (_) => const _ImportDialog())),
+      const Divider(),
       heading('Liquid Glass'),
       SwitchListTile(
           title: const Text('Liquid Glass'),
@@ -231,4 +242,101 @@ class SettingsView extends ConsumerWidget {
           onChanged: (on) => controller.change(s.copyWith(crossfade: on))),
     ]);
   }
+}
+
+class _ImportDialog extends ConsumerStatefulWidget {
+  const _ImportDialog();
+  @override
+  ConsumerState<_ImportDialog> createState() => _ImportDialogState();
+}
+
+class _ImportDialogState extends ConsumerState<_ImportDialog> {
+  final url = TextEditingController();
+  bool busy = false, closed = false;
+  String status = '';
+  String? error, summary;
+
+  @override
+  void dispose() {
+    closed = true;
+    url.dispose();
+    super.dispose();
+  }
+
+  Future<void> start() async {
+    if (busy) return;
+    final library = ref.read(libraryProvider.notifier);
+    setState(() {
+      busy = true;
+      error = null;
+      status = 'Reading playlist...';
+    });
+    try {
+      final result = await importPlaylist(url.text,
+          cancelled: () => closed,
+          progress: (done, total) {
+            if (closed) return;
+            setState(() => status =
+                total == null ? 'Importing $done...' : 'Importing $done / $total...');
+          });
+      if (closed) return;
+      final id = await library.create(result.name);
+      await library.apply((d) => result.tracks.fold(d, (next, t) => next.add(id, t)));
+      if (closed) return;
+      setState(() => summary = [
+            'Imported ${result.tracks.length} songs from "${result.name}".',
+            if (result.limited)
+              'Spotify only shows about 100 songs this way, so some may be missing.',
+            if (result.skipped.isNotEmpty)
+              'Skipped ${result.skipped.length}:\n${result.skipped.join('\n')}',
+          ].join('\n\n'));
+    } catch (e) {
+      if (!closed) {
+        setState(() => error = e is ImportError ? e.message : 'Import failed. Try again.');
+      }
+    } finally {
+      if (!closed) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) closed = true;
+        },
+        child: AlertDialog(
+          title: const Text('Import Playlist'),
+          content: SizedBox(
+            width: 420,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (summary != null)
+                ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 260),
+                    child: SingleChildScrollView(child: Text(summary!)))
+              else ...[
+                TextField(
+                    controller: url,
+                    enabled: !busy,
+                    autofocus: true,
+                    onSubmitted: (_) => start(),
+                    decoration:
+                        InputDecoration(labelText: 'Playlist link', errorText: error, errorMaxLines: 3)),
+                if (busy) ...[
+                  const SizedBox(height: 16),
+                  const LinearProgressIndicator(),
+                  const SizedBox(height: 8),
+                  Text(status),
+                ],
+              ],
+            ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(summary == null ? 'Cancel' : 'Close')),
+            if (summary == null)
+              FilledButton(onPressed: busy ? null : start, child: const Text('Import')),
+          ],
+        ),
+      );
 }
