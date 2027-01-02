@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'account_section.dart';
 import 'eq_section.dart';
 import 'services/equalizer.dart';
+import 'services/platform_support.dart';
 
 class AppSettings {
   const AppSettings(
@@ -220,7 +221,7 @@ class SettingsView extends ConsumerWidget {
           onSelectionChanged: (v) => controller.change(s.copyWith(logo: v.first))),
       const Text('This does not change the Windows or taskbar icon.'),
       const Divider(),
-      const EqualizerSection(),
+      if (!isAndroid) const EqualizerSection(),
       const Divider(),
       heading('Crossfade'),
       SwitchListTile(

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'music_filter.dart';
 import 'youtube_service.dart';
+import 'platform_support.dart';
 
 /// Reads one JSON object per line, as printed by `--flat-playlist --dump-json`.
 List<Track> parseMix(String output) {
@@ -26,6 +27,7 @@ List<Track> parseMix(String output) {
 
 /// YouTube's Mix (radio) for a video, through the bundled yt-dlp.
 Future<List<Track>> youtubeMix(String videoId) async {
+  if (isAndroid) return []; // Needs yt-dlp, which is Windows only.
   if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(videoId)) return [];
   final sep = Platform.pathSeparator;
   final bin = '${File(Platform.resolvedExecutable).parent.path}${sep}bin';

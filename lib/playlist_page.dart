@@ -7,6 +7,7 @@ import 'services/library_store.dart';
 import 'services/youtube_service.dart';
 import 'sidebar.dart';
 import 'widgets.dart';
+import 'services/platform_support.dart';
 
 /// Every user playlist, plus the two built-in ones.
 class PlaylistsPage extends ConsumerWidget {
@@ -158,7 +159,8 @@ class CollectionPage extends ConsumerWidget {
                                 PopupMenuItem(
                                     value: () => renamePlaylist(context, ref, p),
                                     child: const Text('Rename')),
-                                PopupMenuItem(
+                                if (!isAndroid)
+                                  PopupMenuItem(
                                     value: () => changeCover(context, ref),
                                     child: const Text('Change cover')),
                                 if (p.cover != null)

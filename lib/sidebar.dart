@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'services/library.dart';
 import 'services/library_store.dart';
 import 'widgets.dart';
+import 'services/platform_support.dart';
 
 enum PageKind { home, search, playlists, collection, genre, artist, downloads }
 
@@ -118,7 +119,8 @@ class Sidebar extends ConsumerWidget {
                   title: 'Playlists',
                   selected: at(PageKind.playlists),
                   onTap: () => onGo(PageKind.playlists)),
-              row(context,
+              if (!isAndroid)
+                row(context,
                   leading: icon(Icons.download_done),
                   title: 'Downloads',
                   selected: at(PageKind.downloads),

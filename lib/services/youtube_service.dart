@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
+import 'platform_support.dart';
 
 /// A queue entry. It holds the video ID, never a stream URL.
 class Track {
@@ -125,6 +126,7 @@ class YoutubeService {
       throw ExtractionException('Invalid video ID.');
     }
     if (_exiting) throw ExtractionException('The app is closing.');
+    if (isAndroid) throw ExtractionException('This song cannot be played on Android yet.');
     final mine = ++_request;
     await _stop();
 

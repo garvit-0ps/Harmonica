@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'dpapi.dart';
+import 'platform_support.dart';
 
 const _key = 'yt_account';
 const _scope = 'https://www.googleapis.com/auth/youtube';
@@ -51,6 +52,7 @@ class YoutubeAccount {
   bool get signedIn => (data['refresh'] ?? '').isNotEmpty;
 
   Future<void> load() async {
+    if (isAndroid) return; // Saved sign-ins use Windows encryption.
     final saved = (await SharedPreferences.getInstance()).getString(_key);
     if (saved == null) return;
     final json = jsonDecode(utf8.decode(unprotect(base64Decode(saved)))) as Map;
@@ -69,6 +71,7 @@ class YoutubeAccount {
 
   /// With no arguments: saved custom credentials if any, otherwise the built-in ones.
   Future<void> signIn({String? customId, String? customSecret}) async {
+    if (isAndroid) throw StateError('YouTube sign-in is not available on Android yet.');
     final custom = customId != null || hasCustom;
     final clientId = (customId ?? (custom ? data['id']! : _builtInId)).trim();
     final secret = (customSecret ?? (custom ? data['secret'] ?? '' : _builtInSecret)).trim();

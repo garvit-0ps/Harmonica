@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'services/download_manager.dart';
 import 'services/download_providers.dart';
 import 'services/youtube_service.dart';
+import 'services/platform_support.dart';
 
 /// Download, cancel with progress, or remove, for one song.
 class DownloadButton extends ConsumerStatefulWidget {
@@ -54,6 +55,7 @@ class _DownloadButtonState extends ConsumerState<DownloadButton> {
 
   @override
   Widget build(BuildContext context) {
+    if (isAndroid) return const SizedBox.shrink();
     final id = widget.track.videoId;
     final saved = ref.watch(downloadStoreProvider.select((s) => s.record(id) != null));
     final state = manager.status(id);

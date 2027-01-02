@@ -862,7 +862,8 @@ class _HomeState extends ConsumerState<Home> {
           });
     }
     return Scaffold(
-      body: CallbackShortcuts(
+      // Keeps clear of the phone's status and navigation bars; no effect on Windows.
+      body: SafeArea(child: CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.escape): closePanel},
         child: LayoutBuilder(builder: (_, box) {
           final rail = box.maxWidth < 1000;
@@ -954,7 +955,7 @@ class _HomeState extends ConsumerState<Home> {
             ])),
           ]);
         }),
-      ),
+      )),
     );
   }
 

@@ -11,6 +11,7 @@ import 'services/sleep_timer.dart';
 import 'services/youtube_service.dart';
 import 'settings.dart';
 import 'widgets.dart';
+import 'services/platform_support.dart';
 
 const dockHeight = 64.0;
 
@@ -207,7 +208,8 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
                   favorite ? Icons.favorite : Icons.favorite_border, like,
                   on: favorite),
             volume(),
-            if (full) button('Mini player', Icons.picture_in_picture_alt, widget.onMini),
+            if (full && !isAndroid)
+              button('Mini player', Icons.picture_in_picture_alt, widget.onMini),
             button('Now Playing panel', Icons.view_sidebar_outlined, widget.onOpen),
             if (!full)
               TrackMenu(widget.track, extra: {
@@ -216,7 +218,7 @@ class _PlayerDockState extends ConsumerState<PlayerDock> {
                 else
                   'Turn shuffle on': widget.onShuffle,
                 'Change repeat (${repeat.name})': widget.onRepeat,
-                'Mini player': widget.onMini,
+                if (!isAndroid) 'Mini player': widget.onMini,
               }),
             button('Stop and clear', Icons.close, widget.onClose),
           ]),

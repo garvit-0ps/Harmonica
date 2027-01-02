@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'services/download_providers.dart';
+import 'services/platform_support.dart';
 import 'services/library_store.dart';
 import 'services/metadata.dart';
 import 'services/youtube_service.dart';
@@ -114,11 +115,12 @@ Future<void> showSongMenu(BuildContext context, WidgetRef ref, Track track,
       favorite ? 'Unlike' : 'Like',
       () => ref.read(libraryProvider.notifier).toggleFavorite(track)
     ),
-    (
-      saved ? Icons.download_done : Icons.download_outlined,
-      saved ? 'Remove download' : 'Download',
-      download
-    ),
+    if (!isAndroid)
+      (
+        saved ? Icons.download_done : Icons.download_outlined,
+        saved ? 'Remove download' : 'Download',
+        download
+      ),
     (Icons.playlist_add, 'Add to a playlist', () => addToPlaylist(context, ref, track)),
     (Icons.playlist_play, 'Play next', on(actions.playNext)),
     (Icons.queue_music, 'Add to queue', actions.isRadio() ? null : on(actions.addToQueue)),
