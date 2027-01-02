@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
 import 'services/genres.dart';
 import 'services/youtube_service.dart';
+import 'settings.dart';
 import 'sidebar.dart';
 import 'startup.dart';
 import 'widgets.dart';
@@ -40,25 +42,13 @@ class MobileShell extends StatelessWidget {
     );
   }
 
-  Widget tab(BuildContext context, IconData icon, String label, PageKind kind) {
-    final scheme = Theme.of(context).colorScheme;
-    final color = page.kind == kind ? scheme.primary : scheme.onSurfaceVariant;
-    return Expanded(
-      child: InkWell(
-        onTap: () => onGo(kind),
-        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Icon(icon, color: color),
-          Text(label, style: TextStyle(fontSize: 11, color: color)),
-        ]),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final named = {for (final g in allGenres) g.name: g}.values;
     final top = overlay;
+    // Content and glass run under the system navigation bar.
+    final inset = MediaQuery.paddingOf(context).bottom;
     return PopScope(
       // The phone's Back button closes panels, then returns Home.
       canPop: top == null && page.kind == PageKind.home,
@@ -68,6 +58,7 @@ class MobileShell extends StatelessWidget {
       },
       child: Scaffold(
         body: SafeArea(
+          bottom: false,
           child: Stack(children: [
             Column(children: [
               Padding(
@@ -95,35 +86,167 @@ class MobileShell extends StatelessWidget {
                       onPressed: onSettings),
                 ]),
               ),
-              Expanded(child: content(miniPlayer == null ? 84 : 156)),
+              Expanded(child: content(inset + (miniPlayer == null ? 88 : 160))),
             ]),
             Positioned(
               left: 12,
               right: 12,
-              bottom: 8,
+              bottom: 8 + inset,
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 if (miniPlayer != null) ...[miniPlayer!, const SizedBox(height: 8)],
-                Material(
-                  color: scheme.surfaceContainerHigh,
-                  elevation: 6,
-                  shape: const StadiumBorder(),
-                  clipBehavior: Clip.antiAlias,
-                  child: SizedBox(
-                    height: 60,
-                    child: Row(children: [
-                      tab(context, Icons.home_outlined, 'Home', PageKind.home),
-                      tab(context, Icons.library_music_outlined, 'Library', PageKind.playlists),
-                      tab(context, Icons.search, 'Search', PageKind.search),
-                    ]),
-                  ),
-                ),
+                MobileDock(page: page.kind, onGo: onGo),
               ]),
             ),
-            if (top != null) Positioned.fill(child: Material(color: scheme.surface, child: top)),
+            if (top != null)
+              Positioned.fill(
+                  child: Material(color: scheme.surface, child: SafeArea(top: false, child: top))),
           ]),
         ),
       ),
     );
+  }
+}
+
+/// Liquid Glass for the floating controls, or a solid surface when glass is off.
+class FloatingGlass extends ConsumerWidget {
+  const FloatingGlass({super.key, required this.radius, required this.child});
+  final double radius;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final corners = BorderRadius.circular(radius);
+    final shape = RoundedRectangleBorder(borderRadius: corners);
+    if (!settings.glass) {
+      return Material(
+          color: scheme.surfaceContainerHigh,
+          elevation: 6,
+          shape: shape,
+          clipBehavior: Clip.antiAlias,
+          child: child);
+    }
+    final dark = scheme.brightness == Brightness.dark;
+    // Kept thin so the artwork scrolling underneath shows through.
+    final alpha = settings.tinted ? (dark ? 0.35 : 0.55) : (dark ? 0.12 : 0.3);
+    return GlassFinish(
+      radius: corners,
+      blurSigma: settings.tinted ? 14 : 10,
+      fillColor: (dark ? Colors.black : Colors.white).withValues(alpha: alpha),
+      child: Material(
+          color: Colors.transparent,
+          shape: shape,
+          clipBehavior: Clip.antiAlias,
+          child: child),
+    );
+  }
+}
+
+/// The tab pill, with Search in its own circle beside it.
+class MobileDock extends ConsumerWidget {
+  const MobileDock({super.key, required this.page, required this.onGo});
+  final PageKind page;
+  final void Function(PageKind kind, [String? id]) onGo;
+  static const height = 64.0;
+
+  /// The active tab's bubble: brighter than the dock, never darker.
+  Widget bubble(BuildContext context, bool glass, bool active, Widget child) {
+    if (!active) return child;
+    final radius = BorderRadius.circular(height / 2);
+    if (!glass) {
+      return DecoratedBox(
+          decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.secondaryContainer, borderRadius: radius),
+          child: child);
+    }
+    return GlassFinish(
+        radius: radius,
+        blurSigma: 4,
+        fillColor: Colors.white.withValues(alpha: 0.08),
+        child: child);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final glass = ref.watch(settingsProvider).glass;
+    final scheme = Theme.of(context).colorScheme;
+    final library = const [PageKind.playlists, PageKind.collection, PageKind.downloads];
+
+    Widget tab(IconData icon, String label, PageKind kind, bool active) {
+      final color = active ? scheme.primary : scheme.onSurface;
+      return Expanded(
+        child: Semantics(
+          selected: active,
+          button: true,
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: bubble(
+              context,
+              glass,
+              active,
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  customBorder: const StadiumBorder(),
+                  onTap: () => onGo(kind),
+                  child: SizedBox(
+                    height: height - 8,
+                    width: double.infinity,
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Icon(icon, color: color),
+                      Text(label,
+                          maxLines: 1,
+                          overflow: TextOverflow.fade,
+                          softWrap: false,
+                          style: TextStyle(fontSize: 11, color: color)),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final searching = page == PageKind.search;
+    return Row(children: [
+      Expanded(
+        child: FloatingGlass(
+          radius: height / 2,
+          child: SizedBox(
+            height: height,
+            child: Row(children: [
+              tab(Icons.home_rounded, 'Home', PageKind.home, page == PageKind.home),
+              tab(Icons.sensors, 'Mix', PageKind.mix, page == PageKind.mix),
+              tab(Icons.insights, 'Analytics', PageKind.analytics, page == PageKind.analytics),
+              tab(Icons.library_music, 'Library', PageKind.playlists, library.contains(page)),
+            ]),
+          ),
+        ),
+      ),
+      const SizedBox(width: 8),
+      FloatingGlass(
+        radius: height / 2,
+        child: SizedBox.square(
+          dimension: height,
+          child: bubble(
+            context,
+            glass,
+            searching,
+            Center(
+              child: IconButton(
+                tooltip: 'Search',
+                iconSize: 28,
+                color: searching ? scheme.primary : scheme.onSurface,
+                icon: const Icon(Icons.search),
+                onPressed: () => onGo(PageKind.search)),
+            ),
+          ),
+        ),
+      ),
+    ]);
   }
 }
 
@@ -146,11 +269,8 @@ class MobileMiniPlayer extends StatelessWidget {
   final Widget menu;
 
   @override
-  Widget build(BuildContext context) => Material(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        elevation: 6,
-        shape: const StadiumBorder(),
-        clipBehavior: Clip.antiAlias,
+  Widget build(BuildContext context) => FloatingGlass(
+        radius: 28,
         child: InkWell(
           onTap: onOpen,
           child: SizedBox(
