@@ -3,8 +3,6 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:youtube_explode_dart/youtube_explode_dart.dart'
-    show SortFilters;
 
 import 'search.dart';
 import 'services/artists.dart';
@@ -43,8 +41,7 @@ final newReleasesProvider = ChangeNotifierProvider<SongFeed>((ref) {
   final client = ref.read(suggestionClientProvider);
   final genre = allGenres[DateTime.now().day % allGenres.length].query;
   return SongFeed([
-    searchSource(
-        () => client.search.search('$genre new release', filter: SortFilters.uploadDate)),
+    searchSource(() => client.search.search('$genre new release ${DateTime.now().year}')),
     searchSource(() => client.search.search('new songs ${DateTime.now().year}')),
     searchSource(() => client.search.search('latest $genre')),
   ]);
