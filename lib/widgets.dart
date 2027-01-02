@@ -4,6 +4,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio/just_audio.dart';
 
 import 'services/library.dart';
 import 'services/library_store.dart';
@@ -244,4 +245,79 @@ class TrackMenu extends ConsumerWidget {
       tooltip: 'More',
       icon: Icon(Icons.more_vert, size: size),
       onPressed: () => showSongMenu(context, ref, track, extra));
+}
+
+/// Cover art of the current song, with a small equalizer on top.
+class PlayingArt extends StatelessWidget {
+  const PlayingArt(this.url, {super.key, required this.player, required this.size, this.radius = 8});
+  final String url;
+  final AudioPlayer player;
+  final double size, radius;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+        dimension: size,
+        child: Stack(children: [
+          Art(url, size: size, radius: radius),
+          Positioned.fill(
+            child: DecoratedBox(
+              // A light scrim keeps the white bars visible on pale covers.
+              decoration: BoxDecoration(
+                  color: Colors.black38, borderRadius: BorderRadius.circular(radius)),
+              child: Center(
+                child: StreamBuilder<bool>(
+                    stream: player.playingStream,
+                    builder: (_, __) => _Bars(playing: player.playing)),
+              ),
+            ),
+          ),
+        ]),
+      );
+}
+
+class _Bars extends StatefulWidget {
+  const _Bars({required this.playing});
+  final bool playing;
+  @override
+  State<_Bars> createState() => _BarsState();
+}
+
+class _BarsState extends State<_Bars> with SingleTickerProviderStateMixin {
+  late final move =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 500), value: 0.5);
+
+  void sync() => widget.playing ? move.repeat(reverse: true) : move.stop();
+
+  @override
+  void initState() {
+    super.initState();
+    sync();
+  }
+
+  @override
+  void didUpdateWidget(_Bars old) {
+    super.didUpdateWidget(old);
+    if (old.playing != widget.playing) sync();
+  }
+
+  @override
+  void dispose() {
+    move.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+      animation: move,
+      builder: (_, __) => SizedBox(
+            height: 18,
+            child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+              for (final h in [move.value, 1 - move.value, 0.3 + move.value * 0.5])
+                Container(
+                    width: 3,
+                    height: 4 + 14 * h,
+                    margin: const EdgeInsets.symmetric(horizontal: 1),
+                    color: Colors.white),
+            ]),
+          ));
 }
