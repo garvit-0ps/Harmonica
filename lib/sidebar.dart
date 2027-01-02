@@ -5,6 +5,7 @@ import 'services/library.dart';
 import 'services/library_store.dart';
 import 'widgets.dart';
 import 'services/platform_support.dart';
+import 'settings.dart';
 
 enum PageKind { home, search, playlists, collection, genre, artist, downloads }
 
@@ -46,12 +47,29 @@ class Sidebar extends ConsumerWidget {
               ])),
             ]),
     );
-    final tile = Material(
-      color: selected ? scheme.primaryContainer : Colors.transparent,
-      borderRadius: BorderRadius.circular(12),
+    final inkTile = Material(
+      color: Colors.transparent,
       clipBehavior: Clip.antiAlias,
       child: InkWell(onTap: onTap, child: content),
     );
+    final tile = !selected
+        ? inkTile
+        : Consumer(builder: (context, ref, _) {
+            final glass = ref.watch(settingsProvider.select((s) => s.glass));
+            return glass
+                ? GlassFinish(
+                    radius: BorderRadius.circular(12),
+                    blurSigma: 14,
+                    fillColor: scheme.primary.withValues(alpha: 0.28),
+                    child: inkTile,
+                  )
+                : Material(
+                    color: scheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(12),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(onTap: onTap, child: content),
+                  );
+          });
     return Padding(
         padding: const EdgeInsets.only(bottom: 4),
         child: rail ? Tooltip(message: title, child: tile) : tile);
