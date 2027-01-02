@@ -44,7 +44,7 @@ jobs:
           Write-Host "Keystore size: $($bytes.Length) bytes, first byte: $($bytes[0])"
           $info = & "$env:JAVA_HOME\bin\keytool.exe" -list -v -keystore $ks -storetype PKCS12 -storepass:env KS_PASS -alias $env:KEY_ALIAS
           if ($LASTEXITCODE -ne 0) { $info; throw 'Keystore, password or alias is wrong' }
-          if (-not ($info -match '09:C3:6A:4F:0F:8B:DC:3C')) { throw 'This is not the key registered with Google' }
+          if (-not ($info -match 'A2:5B:33:59:0F:E3:0B:AC')) { throw 'This is not the key registered with Google' }
       - name: Configure Android release signing
         env:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
