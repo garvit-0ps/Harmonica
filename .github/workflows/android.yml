@@ -29,6 +29,8 @@ jobs:
         run: ./tool/prepare_android.ps1
       - name: Remove template files that do not belong to Harmonica
         run: Remove-Item test/widget_test.dart, analysis_options.yaml -ErrorAction SilentlyContinue
+      - name: Disable Kotlin incremental cache
+        run: Add-Content -Path android/gradle.properties -Value "`nkotlin.incremental=false"
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos lib test
       - run: flutter test
