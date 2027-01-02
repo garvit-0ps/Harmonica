@@ -10,7 +10,6 @@ permissions:
 
 jobs:
   android:
-    # Windows runner, so the existing tests run where they already pass.
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
@@ -31,10 +30,52 @@ jobs:
         run: Remove-Item test/widget_test.dart, analysis_options.yaml -ErrorAction SilentlyContinue
       - name: Disable Kotlin incremental cache
         run: Add-Content -Path android/gradle.properties -Value "`nkotlin.incremental=false"
+      - name: Configure Android release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [IO.File]::WriteAllBytes("android/app/upload-keystore.jks", [Convert]::FromBase64String($env:KEYSTORE_BASE64))
+          @"
+          storePassword=$env:KEYSTORE_PASSWORD
+          keyPassword=$env:KEYSTORE_PASSWORD
+          keyAlias=$env:KEY_ALIAS
+          storeFile=upload-keystore.jks
+          "@ | Set-Content -Path "android/key.properties" -Encoding UTF8
+
+          $gradlePath = "android/app/build.gradle.kts"
+          if (Test-Path $gradlePath) {
+            $g = Get-Content $gradlePath -Raw
+            $imports = "import java.util.Properties`nimport java.io.FileInputStream`n"
+            $props = @"
+
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+}
+"@
+            $signing = @"
+    signingConfigs {
+        create("release") {
+            keyAlias = keystoreProperties.getProperty("keyAlias")
+            keyPassword = keystoreProperties.getProperty("keyPassword")
+            storeFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }
+            storePassword = keystoreProperties.getProperty("storePassword")
+        }
+    }
+"@
+            $g = $imports + $props + "`n" + $g
+            $g = $g -replace '(?m)^(\s*)signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)', '$1signingConfig = signingConfigs.getByName("release")'
+            $g = $g -replace '(?m)(buildTypes\s*\{)', "$signing`n`$1"
+            Set-Content -Path $gradlePath -Value $g -Encoding UTF8
+          }
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos lib test
       - run: flutter test
-      # No Google client ID or secret is passed to the Android build.
       - run: flutter build apk --release --split-per-abi
       - uses: actions/upload-artifact@v7
         with:
