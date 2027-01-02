@@ -43,7 +43,9 @@ class _SearchResultsState extends ConsumerState<SearchResults> {
     final scheme = Theme.of(context).colorScheme;
     final active = t.videoId == widget.activeId;
     return ListTile(
-      leading: Art(t.thumbnail, size: 52, radius: 10),
+      leading: active
+          ? PlayingArt(t.thumbnail, player: widget.player, size: 52, radius: 10)
+          : Art(t.thumbnail, size: 52, radius: 10),
       title: Text(t.title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -51,13 +53,7 @@ class _SearchResultsState extends ConsumerState<SearchResults> {
               fontWeight: FontWeight.w600, color: active ? scheme.primary : null)),
       subtitle: Text(t.channel, maxLines: 1, overflow: TextOverflow.ellipsis),
       onTap: () => widget.onPlay(t),
-      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (active)
-          StreamBuilder<bool>(
-              stream: widget.player.playingStream,
-              builder: (_, __) => _Bars(playing: widget.player.playing)),
-        TrackMenu(t),
-      ]),
+      trailing: TrackMenu(t),
     );
   }
 
@@ -136,52 +132,4 @@ class _SearchResultsState extends ConsumerState<SearchResults> {
                   children: rows)),
     ]);
   }
-}
-
-/// Three bouncing bars, still while paused.
-class _Bars extends StatefulWidget {
-  const _Bars({required this.playing});
-  final bool playing;
-  @override
-  State<_Bars> createState() => _BarsState();
-}
-
-class _BarsState extends State<_Bars> with SingleTickerProviderStateMixin {
-  late final move =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 500), value: 0.5);
-
-  void sync() => widget.playing ? move.repeat(reverse: true) : move.stop();
-
-  @override
-  void initState() {
-    super.initState();
-    sync();
-  }
-
-  @override
-  void didUpdateWidget(_Bars old) {
-    super.didUpdateWidget(old);
-    if (old.playing != widget.playing) sync();
-  }
-
-  @override
-  void dispose() {
-    move.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-      animation: move,
-      builder: (_, __) => SizedBox(
-            height: 18,
-            child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              for (final h in [move.value, 1 - move.value, 0.3 + move.value * 0.5])
-                Container(
-                    width: 3,
-                    height: 4 + 14 * h,
-                    margin: const EdgeInsets.symmetric(horizontal: 1),
-                    color: Theme.of(context).colorScheme.primary),
-            ]),
-          ));
 }
