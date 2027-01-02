@@ -1,86 +1,15 @@
-name: Build Harmonica Alpha for Android
-
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-jobs:
-  android:
-    runs-on: windows-2022
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-      - name: Create Android project files
-        run: flutter create --platforms=android --org io.github.garvit0ps --project-name harmonica .
-      - name: Set up permissions, name and icon
-        run: ./tool/prepare_android.ps1
-      - name: Remove template files that do not belong to Harmonica
-        run: Remove-Item test/widget_test.dart, analysis_options.yaml -ErrorAction SilentlyContinue
-      - name: Disable Kotlin incremental cache
-        run: Add-Content -Path android/gradle.properties -Value "`nkotlin.incremental=false"
-      - name: Configure Android release signing
+- name: Decode and check the keystore
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          [IO.File]::WriteAllBytes("android/app/upload-keystore.jks", [Convert]::FromBase64String($env:KEYSTORE_BASE64))
-          @(
-            "storePassword=$env:KEYSTORE_PASSWORD"
-            "keyPassword=$env:KEYSTORE_PASSWORD"
-            "keyAlias=$env:KEY_ALIAS"
-            "storeFile=upload-keystore.jks"
-          ) | Set-Content -Path "android/key.properties" -Encoding UTF8
-
-          $gradlePath = "android/app/build.gradle.kts"
-          if (Test-Path $gradlePath) {
-            $g = Get-Content $gradlePath -Raw
-            $header = @(
-              'import java.util.Properties'
-              'import java.io.FileInputStream'
-              'val keystoreProperties = Properties()'
-              'val keystorePropertiesFile = rootProject.file("key.properties")'
-              'if (keystorePropertiesFile.exists()) {'
-              '    keystoreProperties.load(FileInputStream(keystorePropertiesFile))'
-              '}'
-              ''
-            ) -join "`n"
-            $signing = @(
-              '    signingConfigs {'
-              '        create("release") {'
-              '            keyAlias = keystoreProperties.getProperty("keyAlias")'
-              '            keyPassword = keystoreProperties.getProperty("keyPassword")'
-              '            storeFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }'
-              '            storePassword = keystoreProperties.getProperty("storePassword")'
-              '        }'
-              '    }'
-              '    '
-            ) -join "`n"
-            $g = $header + $g
-            $g = $g -replace '(?m)^(\s*)signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)', '$1signingConfig = signingConfigs.getByName("release")'
-            $g = $g -replace '(?m)(buildTypes\s*\{)', ($signing + '$1')
-            Set-Content -Path $gradlePath -Value $g -Encoding UTF8
-          }
-      - run: flutter pub get
-      - run: flutter analyze --no-fatal-infos lib test
-      - run: flutter test
-      - run: flutter build apk --release --split-per-abi
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Harmonica-Alpha-android
-          path: build/app/outputs/flutter-apk/app-*-release.apk
-          if-no-files-found: error
+          $ks = Join-Path $env:GITHUB_WORKSPACE 'android/app/upload-keystore.jks'
+          $bytes = [Convert]::FromBase64String(($env:KEYSTORE -replace '\s', ''))
+          [IO.File]::WriteAllBytes($ks, $bytes)
+          Write-Host "Keystore size: $($bytes.Length) bytes, first byte: $($bytes[0])"
+          $info = & "$env:JAVA_HOME\bin\keytool.exe" -list -v -keystore $ks -storetype PKCS12 -storepass:env KS_PASS -alias $env:KEY_ALIAS
+          if ($LASTEXITCODE -ne 0) { $info; throw 'Keystore, password or alias is wrong' }
+          if (-not ($info -match '09:C3:6A:4F:0F:8B:DC:3C')) { throw 'This is not the key registered with Google' }
