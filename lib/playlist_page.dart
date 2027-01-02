@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio/just_audio.dart';
 
 import 'download_button.dart';
 import 'services/library.dart';
@@ -71,12 +72,14 @@ class CollectionPage extends ConsumerWidget {
       required this.onPlayAll,
       required this.onGo,
       required this.playingId,
+      required this.player,
       required this.bottom});
   final String id;
   final ValueChanged<Track> onPlayOne;
   final void Function(List<Track> songs, {required bool shuffle}) onPlayAll;
   final void Function(PageKind kind, [String? id]) onGo;
   final String? playingId;
+  final AudioPlayer player;
   final double bottom;
 
   Future<void> changeCover(BuildContext context, WidgetRef ref) async {
@@ -188,7 +191,9 @@ class CollectionPage extends ConsumerWidget {
           return ListTile(
             key: ValueKey(t.videoId),
             selected: active,
-            leading: Art(t.thumbnail, size: 48),
+            leading: active
+                ? PlayingArt(t.thumbnail, player: player, size: 48)
+                : Art(t.thumbnail, size: 48),
             title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: Text(t.channel, maxLines: 1, overflow: TextOverflow.ellipsis),
             onTap: () => onPlayOne(t),
