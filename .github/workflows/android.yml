@@ -39,38 +39,40 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           [IO.File]::WriteAllBytes("android/app/upload-keystore.jks", [Convert]::FromBase64String($env:KEYSTORE_BASE64))
-          @"
-          storePassword=$env:KEYSTORE_PASSWORD
-          keyPassword=$env:KEYSTORE_PASSWORD
-          keyAlias=$env:KEY_ALIAS
-          storeFile=upload-keystore.jks
-          "@ | Set-Content -Path "android/key.properties" -Encoding UTF8
+          @(
+            "storePassword=$env:KEYSTORE_PASSWORD"
+            "keyPassword=$env:KEYSTORE_PASSWORD"
+            "keyAlias=$env:KEY_ALIAS"
+            "storeFile=upload-keystore.jks"
+          ) | Set-Content -Path "android/key.properties" -Encoding UTF8
 
           $gradlePath = "android/app/build.gradle.kts"
           if (Test-Path $gradlePath) {
             $g = Get-Content $gradlePath -Raw
-            $imports = "import java.util.Properties`nimport java.io.FileInputStream`n"
-            $props = @"
-
-val keystoreProperties = Properties()
-val keystorePropertiesFile = rootProject.file("key.properties")
-if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
-}
-"@
-            $signing = @"
-    signingConfigs {
-        create("release") {
-            keyAlias = keystoreProperties.getProperty("keyAlias")
-            keyPassword = keystoreProperties.getProperty("keyPassword")
-            storeFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }
-            storePassword = keystoreProperties.getProperty("storePassword")
-        }
-    }
-"@
-            $g = $imports + $props + "`n" + $g
+            $header = @(
+              'import java.util.Properties'
+              'import java.io.FileInputStream'
+              'val keystoreProperties = Properties()'
+              'val keystorePropertiesFile = rootProject.file("key.properties")'
+              'if (keystorePropertiesFile.exists()) {'
+              '    keystoreProperties.load(FileInputStream(keystorePropertiesFile))'
+              '}'
+              ''
+            ) -join "`n"
+            $signing = @(
+              '    signingConfigs {'
+              '        create("release") {'
+              '            keyAlias = keystoreProperties.getProperty("keyAlias")'
+              '            keyPassword = keystoreProperties.getProperty("keyPassword")'
+              '            storeFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }'
+              '            storePassword = keystoreProperties.getProperty("storePassword")'
+              '        }'
+              '    }'
+              '    '
+            ) -join "`n"
+            $g = $header + $g
             $g = $g -replace '(?m)^(\s*)signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)', '$1signingConfig = signingConfigs.getByName("release")'
-            $g = $g -replace '(?m)(buildTypes\s*\{)', "$signing`n`$1"
+            $g = $g -replace '(?m)(buildTypes\s*\{)', ($signing + '$1')
             Set-Content -Path $gradlePath -Value $g -Encoding UTF8
           }
       - run: flutter pub get
